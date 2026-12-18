@@ -56,7 +56,7 @@ class MyFilesApp extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge([appLang, appTheme]),
         builder: (context, _) => MaterialApp(
-          title: 'My Files',
+          title: 'AL files',
           debugShowCheckedModeBanner: false,
           locale: Locale(appLang.value),
           supportedLocales: const [Locale('ar'), Locale('en')],
@@ -336,7 +336,7 @@ class _HomePageState extends State<HomePage> {
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(padding: const EdgeInsets.all(20), children: [
-        Text(tr(context, 'ملفاتي', 'My Files'),
+        Text('AL files',
             style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
         const SizedBox(height: 16),
         Card(
