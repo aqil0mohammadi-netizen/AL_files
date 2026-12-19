@@ -1,13 +1,19 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
-// ---------- الإعدادات (اللغة والوضع) ----------
+const appVersion = '2.0';
+
+// ---------- الإعدادات ----------
 final appLang = ValueNotifier<String>('ar');
 final appTheme = ValueNotifier<ThemeMode>(ThemeMode.system);
+final trashEnabled = ValueNotifier<bool>(true);
 
 Future<File> _settingsFile() async =>
     File('${(await getApplicationSupportDirectory()).path}/settings.txt');
@@ -17,18 +23,20 @@ Future<void> loadSettings() async {
     final f = await _settingsFile();
     if (await f.exists()) {
       final p = (await f.readAsString()).split(',');
-      if (p.length == 2) {
+      if (p.length >= 2) {
         appLang.value = p[0];
         appTheme.value =
             ThemeMode.values.firstWhere((m) => m.name == p[1], orElse: () => ThemeMode.system);
       }
+      if (p.length >= 3) trashEnabled.value = p[2] == '1';
     }
   } catch (_) {}
 }
 
 Future<void> saveSettings() async {
   try {
-    await (await _settingsFile()).writeAsString('${appLang.value},${appTheme.value.name}');
+    await (await _settingsFile())
+        .writeAsString('${appLang.value},${appTheme.value.name},${trashEnabled.value ? 1 : 0}');
   } catch (_) {}
 }
 
@@ -104,6 +112,31 @@ const catInfo = <Cat, CatInfo>{
       Color(0xFFCFFAFE), ['apk']),
 };
 
+class FolderStyle {
+  final IconData icon;
+  final Color color;
+  const FolderStyle(this.icon, this.color);
+}
+
+// مجلدات مهمة لها علامات خاصة (مثل My Files)
+const specialFolders = <String, FolderStyle>{
+  'android': FolderStyle(Icons.android, Color(0xFF1F9D55)),
+  'dcim': FolderStyle(Icons.photo_camera_outlined, Color(0xFF1D4ED8)),
+  'camera': FolderStyle(Icons.photo_camera_outlined, Color(0xFF1D4ED8)),
+  'pictures': FolderStyle(Icons.photo_library_outlined, Color(0xFF1D4ED8)),
+  'screenshots': FolderStyle(Icons.screenshot_outlined, Color(0xFF1D4ED8)),
+  'download': FolderStyle(Icons.download_outlined, Color(0xFFB45309)),
+  'downloads': FolderStyle(Icons.download_outlined, Color(0xFFB45309)),
+  'music': FolderStyle(Icons.library_music_outlined, Color(0xFF6D28D9)),
+  'movies': FolderStyle(Icons.movie_outlined, Color(0xFFB91C1C)),
+  'documents': FolderStyle(Icons.description_outlined, Color(0xFF047857)),
+  'alarms': FolderStyle(Icons.alarm, Color(0xFF0E7490)),
+  'notifications': FolderStyle(Icons.notifications_outlined, Color(0xFF0E7490)),
+  'ringtones': FolderStyle(Icons.ring_volume_outlined, Color(0xFF0E7490)),
+  'podcasts': FolderStyle(Icons.podcasts, Color(0xFF6D28D9)),
+  'recordings': FolderStyle(Icons.mic_none, Color(0xFFB91C1C)),
+};
+
 String baseName(String p) => p.split(Platform.pathSeparator).last;
 
 String extOf(String p) {
@@ -150,7 +183,234 @@ Future<List<File>> scanAll(Directory root) async {
   return out;
 }
 
-// ---------- عناصر الواجهة ----------
+Future<bool> confirmDialog(BuildContext c, String msg) async {
+  final r = await showDialog<bool>(
+    context: c,
+    builder: (ctx) => AlertDialog(
+      content: Text(msg),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, false), child: Text(tr(ctx, 'إلغاء', 'Cancel'))),
+        FilledButton(
+            onPressed: () => Navigator.pop(ctx, true), child: Text(tr(ctx, 'تأكيد', 'Confirm'))),
+      ],
+    ),
+  );
+  return r ?? false;
+}
+
+// ---------- سلة المحذوفات ----------
+Directory trashDir() => Directory('$rootPath/.AL_trash');
+File _idxFile() => File('${trashDir().path}/index.json');
+
+class TrashItem {
+  final String id;
+  final String orig;
+  final DateTime at;
+  final bool isDir;
+  TrashItem(this.id, this.orig, this.at, this.isDir);
+  String get path => '${trashDir().path}/$id';
+}
+
+Future<Map<String, dynamic>> _readIdx() async {
+  try {
+    if (await _idxFile().exists()) {
+      return jsonDecode(await _idxFile().readAsString()) as Map<String, dynamic>;
+    }
+  } catch (_) {}
+  return <String, dynamic>{};
+}
+
+Future<void> _writeIdx(Map<String, dynamic> m) async {
+  await trashDir().create(recursive: true);
+  await _idxFile().writeAsString(jsonEncode(m));
+}
+
+Future<void> _deletePath(String p, bool isDir) async {
+  try {
+    if (isDir) {
+      await Directory(p).delete(recursive: true);
+    } else {
+      await File(p).delete();
+    }
+  } catch (_) {}
+}
+
+Future<void> moveToTrash(FileSystemEntity e) async {
+  await trashDir().create(recursive: true);
+  final id = '${DateTime.now().millisecondsSinceEpoch}_${baseName(e.path)}';
+  final dest = '${trashDir().path}/$id';
+  try {
+    await e.rename(dest);
+  } on FileSystemException {
+    if (e is File) {
+      await e.copy(dest);
+      await e.delete();
+    } else {
+      rethrow;
+    }
+  }
+  final m = await _readIdx();
+  m[id] = {
+    'orig': e.path,
+    'at': DateTime.now().millisecondsSinceEpoch,
+    'dir': e is Directory,
+  };
+  await _writeIdx(m);
+}
+
+/// يقرأ عناصر السلة ويحذف تلقائيا ما مر عليه 30 يوما.
+Future<List<TrashItem>> readTrash() async {
+  final m = await _readIdx();
+  final out = <TrashItem>[];
+  var changed = false;
+  final now = DateTime.now();
+  for (final k in m.keys.toList()) {
+    final v = m[k] as Map<String, dynamic>;
+    final item = TrashItem(k, v['orig'] as String,
+        DateTime.fromMillisecondsSinceEpoch(v['at'] as int), v['dir'] == true);
+    final exists = item.isDir ? Directory(item.path).existsSync() : File(item.path).existsSync();
+    if (!exists) {
+      m.remove(k);
+      changed = true;
+    } else if (now.difference(item.at).inDays >= 30) {
+      await _deletePath(item.path, item.isDir);
+      m.remove(k);
+      changed = true;
+    } else {
+      out.add(item);
+    }
+  }
+  if (changed) await _writeIdx(m);
+  out.sort((a, b) => b.at.compareTo(a.at));
+  return out;
+}
+
+Future<void> restoreItem(TrashItem t) async {
+  var dest = t.orig;
+  if (FileSystemEntity.typeSync(dest) != FileSystemEntityType.notFound) {
+    dest = '${dest}_${DateTime.now().millisecondsSinceEpoch}';
+  }
+  await Directory(File(dest).parent.path).create(recursive: true);
+  final FileSystemEntity src = t.isDir ? Directory(t.path) : File(t.path);
+  try {
+    await src.rename(dest);
+  } on FileSystemException {
+    if (src is File) {
+      await src.copy(dest);
+      await src.delete();
+    } else {
+      rethrow;
+    }
+  }
+  final m = await _readIdx();
+  m.remove(t.id);
+  await _writeIdx(m);
+}
+
+Future<void> deleteForever(TrashItem t) async {
+  await _deletePath(t.path, t.isDir);
+  final m = await _readIdx();
+  m.remove(t.id);
+  await _writeIdx(m);
+}
+
+// ---------- صور مصغرة (صور، فيديو، أيقونات التطبيقات) ----------
+const _nativeCh = MethodChannel('al_files/native');
+final _thumbCache = <String, Uint8List?>{};
+
+Future<Uint8List?> nativeThumb(String kind, String path) async {
+  final key = '$kind|$path';
+  if (_thumbCache.containsKey(key)) return _thumbCache[key];
+  try {
+    final b = await _nativeCh.invokeMethod<Uint8List>(kind, {'path': path});
+    _thumbCache[key] = b;
+    return b;
+  } catch (_) {
+    _thumbCache[key] = null;
+    return null;
+  }
+}
+
+Future<List<int>?> storageInfo() async {
+  try {
+    final r = await _nativeCh.invokeMethod<List<dynamic>>('storageInfo');
+    if (r == null) return null;
+    return [(r[0] as num).toInt(), (r[1] as num).toInt()];
+  } catch (_) {
+    return null;
+  }
+}
+
+/// يحسب السعة المعروضة مثل إعدادات أندرويد: 8 / 16 / 32 / 64 / 128 ... جيجابايت.
+List<double> storageNumbers(List<int> s) {
+  final realGb = s[0] / 1e9;
+  var shown = 8.0;
+  while (shown < realGb) {
+    shown *= 2;
+  }
+  final used = (shown - s[1] / 1e9).clamp(0.0, shown);
+  return [used, shown];
+}
+
+class ExtStorage {
+  final String path;
+  final int total;
+  final int free;
+  ExtStorage(this.path, this.total, this.free);
+}
+
+Future<ExtStorage?> externalStorage() async {
+  try {
+    final r = await _nativeCh.invokeMethod<List<dynamic>>('externalStorage');
+    if (r == null || r.length < 3) return null;
+    return ExtStorage(r[0] as String, (r[1] as num).toInt(), (r[2] as num).toInt());
+  } catch (_) {
+    return null;
+  }
+}
+
+class NativeThumb extends StatefulWidget {
+  final String kind;
+  final String path;
+  final double? size;
+  final BoxFit fit;
+  final Widget fallback;
+  const NativeThumb(
+      {super.key,
+      required this.kind,
+      required this.path,
+      required this.fallback,
+      this.size,
+      this.fit = BoxFit.cover});
+  @override
+  State<NativeThumb> createState() => _NativeThumbState();
+}
+
+class _NativeThumbState extends State<NativeThumb> {
+  late Future<Uint8List?> f;
+
+  @override
+  void initState() {
+    super.initState();
+    f = nativeThumb(widget.kind, widget.path);
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Uint8List?>(
+        future: f,
+        builder: (c, s) {
+          final d = s.data;
+          if (d == null) return widget.fallback;
+          return ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: Image.memory(d,
+                width: widget.size, height: widget.size, fit: widget.fit, gaplessPlayback: true),
+          );
+        },
+      );
+}
+
 Widget thumb(File f, double size, Widget fallback) => ClipRRect(
       borderRadius: BorderRadius.circular(10),
       child: Image.file(
@@ -163,6 +423,32 @@ Widget thumb(File f, double size, Widget fallback) => ClipRRect(
       ),
     );
 
+Widget leadingFor(File f, Widget avatar) {
+  final cat = catOf(f.path);
+  if (cat == Cat.images) return SizedBox(width: 44, height: 44, child: thumb(f, 44, avatar));
+  if (cat == Cat.video) {
+    return SizedBox(
+        width: 44,
+        height: 44,
+        child: NativeThumb(
+            key: ValueKey('v${f.path}'), kind: 'videoThumb', path: f.path, size: 44, fallback: avatar));
+  }
+  if (extOf(f.path) == 'apk') {
+    return SizedBox(
+        width: 44,
+        height: 44,
+        child: NativeThumb(
+            key: ValueKey('a${f.path}'),
+            kind: 'apkIcon',
+            path: f.path,
+            size: 44,
+            fit: BoxFit.contain,
+            fallback: avatar));
+  }
+  return avatar;
+}
+
+// ---------- عناصر الواجهة ----------
 class FileTile extends StatelessWidget {
   final File file;
   final VoidCallback? onLongPress;
@@ -184,9 +470,7 @@ class FileTile extends StatelessWidget {
       margin: const EdgeInsets.symmetric(vertical: 4),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       child: ListTile(
-        leading: cat == Cat.images
-            ? SizedBox(width: 44, height: 44, child: thumb(file, 44, avatar))
-            : avatar,
+        leading: leadingFor(file, avatar),
         title: Text(baseName(file.path), maxLines: 1, overflow: TextOverflow.ellipsis),
         subtitle: Text('${fmtSize(context, stat.size)} · ${fmtDate(stat.modified)}',
             style: TextStyle(color: cs.onSurfaceVariant)),
@@ -203,6 +487,23 @@ class FileListPage extends StatelessWidget {
   final bool grid;
   const FileListPage(this.title, this.files, {super.key, this.grid = false});
 
+  Widget _cell(File f) {
+    final isVideo = catOf(f.path) == Cat.video;
+    final broken = const Icon(Icons.broken_image_outlined);
+    return InkWell(
+      onTap: () => OpenFilex.open(f.path),
+      child: Stack(fit: StackFit.expand, children: [
+        isVideo
+            ? NativeThumb(
+                key: ValueKey('g${f.path}'), kind: 'videoThumb', path: f.path, fallback: broken)
+            : Image.file(f,
+                fit: BoxFit.cover, cacheWidth: 300, errorBuilder: (c, e, s) => broken),
+        if (isVideo)
+          const Center(child: Icon(Icons.play_circle_outline, color: Colors.white, size: 32)),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     Widget body;
@@ -214,15 +515,7 @@ class FileListPage extends StatelessWidget {
         gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: 3, mainAxisSpacing: 4, crossAxisSpacing: 4),
         itemCount: files.length,
-        itemBuilder: (_, i) => InkWell(
-          onTap: () => OpenFilex.open(files[i].path),
-          child: Image.file(
-            files[i],
-            fit: BoxFit.cover,
-            cacheWidth: 300,
-            errorBuilder: (c, e, s) => const Icon(Icons.broken_image_outlined),
-          ),
-        ),
+        itemBuilder: (_, i) => _cell(files[i]),
       );
     } else {
       body = ListView.builder(
@@ -245,7 +538,11 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   List<File> sorted = [];
+  Map<String, int> sizes = {};
   int total = 0;
+  int trashCount = 0;
+  List<int>? storage;
+  ExtStorage? ext;
   bool loading = true;
   bool denied = false;
   int tab = 0;
@@ -273,10 +570,17 @@ class _HomePageState extends State<HomePage> {
     final list = stats.keys.toList()
       ..sort((a, b) => stats[b]!.modified.compareTo(stats[a]!.modified));
     final sum = stats.values.fold<int>(0, (s, e) => s + e.size);
+    final trashItems = ok ? await readTrash() : <TrashItem>[];
+    final st = ok ? await storageInfo() : null;
+    final ex = ok ? await externalStorage() : null;
     if (!mounted) return;
     setState(() {
       sorted = list;
+      sizes = {for (final e in stats.entries) e.key.path: e.value.size};
       total = sum;
+      trashCount = trashItems.length;
+      storage = st;
+      ext = ex;
       denied = !ok;
       loading = false;
     });
@@ -320,6 +624,69 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  Widget _actionCard(IconData icon, String title, String sub, VoidCallback onTap) {
+    final cs = Theme.of(context).colorScheme;
+    return Card(
+      elevation: 0,
+      clipBehavior: Clip.antiAlias,
+      margin: const EdgeInsets.only(bottom: 8),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: ListTile(
+        leading: Icon(icon),
+        title: Text(title),
+        subtitle: Text(sub, style: TextStyle(color: cs.onSurfaceVariant)),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: onTap,
+      ),
+    );
+  }
+
+  Widget _externalCard(ColorScheme cs) {
+    final e = ext;
+    return Card(
+      elevation: 0,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: ListTile(
+        leading: const Icon(Icons.sd_card_outlined),
+        title: Text(tr(context, 'التخزين الخارجي', 'External storage')),
+        subtitle: e == null
+            ? Text(tr(context, 'لا توجد بطاقة SD', 'No SD card detected'),
+                style: TextStyle(color: cs.onSurfaceVariant))
+            : _storageSub(cs, [e.total, e.free]),
+        trailing: e == null ? null : const Icon(Icons.chevron_right),
+        onTap: e == null
+            ? null
+            : () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                    builder: (_) => BrowsePage(
+                        dir: Directory(e.path),
+                        title: tr(context, 'التخزين الخارجي', 'External storage')))),
+      ),
+    );
+  }
+
+  Widget _storageSub(ColorScheme cs, [List<int>? s0]) {
+    final s = s0 ?? storage;
+    if (s == null) {
+      return Text(
+          '${sorted.length} ${tr(context, 'ملف', 'files')} · ${fmtSize(context, total)}',
+          style: TextStyle(color: cs.onSurfaceVariant));
+    }
+    final n = storageNumbers(s);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Text('${n[0].toStringAsFixed(2)} GB / ${n[1].toStringAsFixed(2)} GB',
+            style: TextStyle(color: cs.onSurfaceVariant)),
+      ),
+      const SizedBox(height: 6),
+      LinearProgressIndicator(
+          value: n[0] / n[1], minHeight: 6, borderRadius: BorderRadius.circular(3)),
+    ]);
+  }
+
   Widget _home() {
     final cs = Theme.of(context).colorScheme;
     if (loading) return const Center(child: CircularProgressIndicator());
@@ -336,8 +703,7 @@ class _HomePageState extends State<HomePage> {
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(padding: const EdgeInsets.all(20), children: [
-        Text('AL files',
-            style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
+        const Text('AL files', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
         const SizedBox(height: 16),
         Card(
           elevation: 0,
@@ -346,13 +712,13 @@ class _HomePageState extends State<HomePage> {
           child: ListTile(
             leading: const Icon(Icons.sd_storage_outlined),
             title: Text(tr(context, 'التخزين الداخلي', 'Internal storage')),
-            subtitle: Text(
-                '${sorted.length} ${tr(context, 'ملف', 'files')} · ${fmtSize(context, total)}',
-                style: TextStyle(color: cs.onSurfaceVariant)),
+            subtitle: _storageSub(cs),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => setState(() => tab = 1),
           ),
         ),
+        const SizedBox(height: 8),
+        _externalCard(cs),
         const SizedBox(height: 16),
         Text(tr(context, 'الفئات', 'Categories'),
             style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
@@ -366,7 +732,26 @@ class _HomePageState extends State<HomePage> {
           childAspectRatio: 0.95,
           children: [for (final c in Cat.values) _catCell(c)],
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
+        if (trashEnabled.value)
+          _actionCard(
+            Icons.delete_outline,
+            tr(context, 'سلة المحذوفات', 'Recycle bin'),
+            trashCount == 0
+                ? tr(context, 'فارغة', 'Empty')
+                : '$trashCount ${tr(context, 'عنصر', 'items')}',
+            () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TrashPage()))
+                .then((_) => _load()),
+          ),
+        _actionCard(
+          Icons.cleaning_services_outlined,
+          tr(context, 'تنظيف الهاتف', 'Clean phone'),
+          tr(context, 'ملفات كبيرة وملفات تثبيت', 'Large files and installers'),
+          () => Navigator.push(
+                  context, MaterialPageRoute(builder: (_) => CleanPage(sizes: sizes)))
+              .then((_) => _load()),
+        ),
+        const SizedBox(height: 8),
         Text(tr(context, 'الملفات الحديثة', 'Recent files'),
             style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         const SizedBox(height: 6),
@@ -384,8 +769,8 @@ class _HomePageState extends State<HomePage> {
       onTap: () => Navigator.push(
           context,
           MaterialPageRoute(
-              builder: (_) =>
-                  FileListPage(info.name(context), list, grid: c == Cat.images))),
+              builder: (_) => FileListPage(info.name(context), list,
+                  grid: c == Cat.images || c == Cat.video))),
       child: Ink(
         decoration:
             BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(16)),
@@ -403,6 +788,206 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
+// ---------- صفحة سلة المحذوفات ----------
+class TrashPage extends StatefulWidget {
+  const TrashPage({super.key});
+  @override
+  State<TrashPage> createState() => _TrashPageState();
+}
+
+class _TrashPageState extends State<TrashPage> {
+  List<TrashItem> items = [];
+  bool loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  Future<void> _reload() async {
+    final l = await readTrash();
+    if (!mounted) return;
+    setState(() {
+      items = l;
+      loading = false;
+    });
+  }
+
+  Future<void> _emptyAll() async {
+    if (items.isEmpty) return;
+    final ok = await confirmDialog(
+        context, tr(context, 'حذف كل العناصر نهائيا؟', 'Delete all items permanently?'));
+    if (!ok) return;
+    for (final t in items) {
+      await deleteForever(t);
+    }
+    await _reload();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(tr(context, 'سلة المحذوفات', 'Recycle bin')),
+        backgroundColor: Colors.transparent,
+        actions: [
+          IconButton(
+              tooltip: tr(context, 'إفراغ السلة', 'Empty bin'),
+              onPressed: _emptyAll,
+              icon: const Icon(Icons.delete_sweep_outlined)),
+        ],
+      ),
+      body: loading
+          ? const Center(child: CircularProgressIndicator())
+          : items.isEmpty
+              ? Center(child: Text(tr(context, 'السلة فارغة', 'The bin is empty')))
+              : ListView.builder(
+                  padding: const EdgeInsets.all(16),
+                  itemCount: items.length,
+                  itemBuilder: (_, i) {
+                    final t = items[i];
+                    final left = 30 - DateTime.now().difference(t.at).inDays;
+                    return Card(
+                      elevation: 0,
+                      margin: const EdgeInsets.symmetric(vertical: 4),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      child: ListTile(
+                        leading: Icon(t.isDir ? Icons.folder_outlined : Icons.insert_drive_file_outlined),
+                        title: Text(baseName(t.orig), maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text('$left ${tr(context, 'يوم متبقي', 'days left')}',
+                            style: TextStyle(color: cs.onSurfaceVariant)),
+                        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                          IconButton(
+                              tooltip: tr(context, 'استعادة', 'Restore'),
+                              icon: const Icon(Icons.restore),
+                              onPressed: () async {
+                                await restoreItem(t);
+                                await _reload();
+                              }),
+                          IconButton(
+                              tooltip: tr(context, 'حذف نهائي', 'Delete forever'),
+                              icon: const Icon(Icons.delete_forever_outlined),
+                              onPressed: () async {
+                                final ok = await confirmDialog(
+                                    context,
+                                    tr(context, 'حذف هذا العنصر نهائيا؟',
+                                        'Delete this item permanently?'));
+                                if (!ok) return;
+                                await deleteForever(t);
+                                await _reload();
+                              }),
+                        ]),
+                      ),
+                    );
+                  },
+                ),
+    );
+  }
+}
+
+// ---------- صفحة تنظيف الهاتف ----------
+class CleanPage extends StatefulWidget {
+  final Map<String, int> sizes;
+  const CleanPage({super.key, required this.sizes});
+  @override
+  State<CleanPage> createState() => _CleanPageState();
+}
+
+class _CleanPageState extends State<CleanPage> {
+  static const bigLimit = 50 * 1024 * 1024;
+  late List<String> large;
+  late List<String> apks;
+  final sel = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    final paths = widget.sizes.keys.toList();
+    large = paths.where((p) => widget.sizes[p]! >= bigLimit && extOf(p) != 'apk').toList()
+      ..sort((a, b) => widget.sizes[b]!.compareTo(widget.sizes[a]!));
+    apks = paths.where((p) => extOf(p) == 'apk').toList()
+      ..sort((a, b) => widget.sizes[b]!.compareTo(widget.sizes[a]!));
+  }
+
+  int get selSize => sel.fold<int>(0, (s, p) => s + (widget.sizes[p] ?? 0));
+
+  Future<void> _deleteSel() async {
+    final useTrash = trashEnabled.value;
+    if (!useTrash) {
+      final ok = await confirmDialog(
+          context, tr(context, 'سيتم الحذف نهائيا. متابعة؟', 'Files will be deleted permanently. Continue?'));
+      if (!ok) return;
+    }
+    for (final p in sel.toList()) {
+      try {
+        if (useTrash) {
+          await moveToTrash(File(p));
+        } else {
+          await File(p).delete();
+        }
+      } catch (_) {}
+    }
+    setState(() {
+      large.removeWhere(sel.contains);
+      apks.removeWhere(sel.contains);
+      sel.clear();
+    });
+  }
+
+  Widget _section(String title, List<String> list) {
+    final cs = Theme.of(context).colorScheme;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+        child: Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+      ),
+      if (list.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Text(tr(context, 'لا يوجد شيء للتنظيف', 'Nothing to clean'),
+              style: TextStyle(color: cs.onSurfaceVariant)),
+        ),
+      for (final p in list)
+        CheckboxListTile(
+          value: sel.contains(p),
+          onChanged: (v) => setState(() => v == true ? sel.add(p) : sel.remove(p)),
+          title: Text(baseName(p), maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text(fmtSize(context, widget.sizes[p] ?? 0),
+              style: TextStyle(color: cs.onSurfaceVariant)),
+        ),
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+          title: Text(tr(context, 'تنظيف الهاتف', 'Clean phone')),
+          backgroundColor: Colors.transparent),
+      body: ListView(children: [
+        _section(tr(context, 'ملفات كبيرة (+50 ميجابايت)', 'Large files (50 MB+)'), large),
+        _section(tr(context, 'ملفات التثبيت APK', 'Installer files (APK)'), apks),
+        const SizedBox(height: 80),
+      ]),
+      bottomNavigationBar: sel.isEmpty
+          ? null
+          : SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: FilledButton.icon(
+                  onPressed: _deleteSel,
+                  icon: const Icon(Icons.delete_outline),
+                  label: Text(
+                      '${tr(context, 'حذف المحدد', 'Delete selected')} (${sel.length}) · ${fmtSize(context, selSize)}'),
+                ),
+              ),
+            ),
+    );
+  }
+}
+
 // ---------- الإعدادات ----------
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
@@ -411,7 +996,7 @@ class SettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return ListenableBuilder(
-      listenable: Listenable.merge([appLang, appTheme]),
+      listenable: Listenable.merge([appLang, appTheme, trashEnabled]),
       builder: (context, _) => Padding(
         padding: const EdgeInsets.all(20),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -457,12 +1042,35 @@ class SettingsPage extends StatelessWidget {
               saveSettings();
             },
           ),
+          const SizedBox(height: 16),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(tr(context, 'سلة المحذوفات', 'Recycle bin'),
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            subtitle: Text(
+                trashEnabled.value
+                    ? tr(context, 'الملفات المحذوفة تبقى 30 يوما', 'Deleted files are kept for 30 days')
+                    : tr(context, 'الحذف نهائي ومباشر', 'Files are deleted permanently'),
+                style: TextStyle(color: cs.onSurfaceVariant)),
+            value: trashEnabled.value,
+            onChanged: (v) {
+              trashEnabled.value = v;
+              saveSettings();
+            },
+          ),
           const Spacer(),
           Center(
-            child: Text(
-              tr(context, 'صنع بواسطة Aqil mohammadi', 'Made by Aqil mohammadi'),
-              style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
-            ),
+            child: Column(children: [
+              Text(
+                tr(context, 'صنع بواسطة Aqil mohammadi', 'Made by Aqil mohammadi'),
+                style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                tr(context, 'الإصدار $appVersion', 'Version $appVersion'),
+                style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
+              ),
+            ]),
           ),
           const SizedBox(height: 8),
         ]),
@@ -475,7 +1083,8 @@ class SettingsPage extends StatelessWidget {
 class BrowsePage extends StatefulWidget {
   final Directory dir;
   final bool isRoot;
-  const BrowsePage({super.key, required this.dir, this.isRoot = false});
+  final String? title;
+  const BrowsePage({super.key, required this.dir, this.isRoot = false, this.title});
   @override
   State<BrowsePage> createState() => _BrowsePageState();
 }
@@ -502,6 +1111,21 @@ class _BrowsePageState extends State<BrowsePage> {
     }
   }
 
+  Future<void> _delete(FileSystemEntity e) async {
+    if (trashEnabled.value) {
+      await moveToTrash(e);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tr(context, 'تم النقل إلى سلة المحذوفات', 'Moved to recycle bin'))));
+    } else {
+      final ok = await confirmDialog(
+          context, tr(context, 'سيتم الحذف نهائيا. متابعة؟', 'This will be deleted permanently. Continue?'));
+      if (!ok) return;
+      await e.delete(recursive: true);
+    }
+    _refresh();
+  }
+
   Future<void> _menu(FileSystemEntity e) async {
     final action = await showModalBottomSheet<String>(
       context: context,
@@ -518,11 +1142,10 @@ class _BrowsePageState extends State<BrowsePage> {
         ]),
       ),
     );
+    if (!mounted) return;
     if (action == 'delete') {
-      await e.delete(recursive: true);
-      _refresh();
+      await _delete(e);
     } else if (action == 'rename') {
-      if (!mounted) return;
       final c = TextEditingController(text: baseName(e.path));
       final name = await showDialog<String>(
         context: context,
@@ -547,8 +1170,8 @@ class _BrowsePageState extends State<BrowsePage> {
 
   @override
   Widget build(BuildContext context) {
-    final title =
-        widget.isRoot ? tr(context, 'التخزين الداخلي', 'Internal storage') : baseName(widget.dir.path);
+    final title = widget.title ??
+        (widget.isRoot ? tr(context, 'التخزين الداخلي', 'Internal storage') : baseName(widget.dir.path));
     final body = items.isEmpty
         ? Center(child: Text(tr(context, 'المجلد فارغ', 'Folder is empty')))
         : ListView.builder(
@@ -557,15 +1180,17 @@ class _BrowsePageState extends State<BrowsePage> {
             itemBuilder: (_, i) {
               final e = items[i];
               if (e is File) return FileTile(e, onLongPress: () => _menu(e));
+              final st = specialFolders[baseName(e.path).toLowerCase()];
               return Card(
                 elevation: 0,
                 margin: const EdgeInsets.symmetric(vertical: 4),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 child: ListTile(
-                  leading: const CircleAvatar(
-                      backgroundColor: Color(0xFFFEF3C7),
-                      foregroundColor: Color(0xFFB45309),
-                      child: Icon(Icons.folder_outlined)),
+                  leading: CircleAvatar(
+                      backgroundColor:
+                          st != null ? st.color.withAlpha(45) : const Color(0xFFFEF3C7),
+                      foregroundColor: st?.color ?? const Color(0xFFB45309),
+                      child: Icon(st?.icon ?? Icons.folder_outlined)),
                   title: Text(baseName(e.path)),
                   onTap: () => Navigator.push(
                       context,
