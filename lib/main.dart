@@ -164,6 +164,68 @@ String fmtSize(BuildContext c, int b) {
 
 String fmtDate(DateTime d) => '${d.year}/${d.month}/${d.day}';
 
+String fmtDateTime(DateTime d) {
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${d.year}/${d.month}/${d.day} ${two(d.hour)}:${two(d.minute)}';
+}
+
+const textExts = {'txt', 'log', 'md', 'json', 'csv', 'xml', 'ini', 'conf', 'srt'};
+
+/// يفتح الملف داخل التطبيق (نصوص وzip) أو بتطبيق النظام لبقية الأنواع.
+void openFile(BuildContext context, File f) {
+  final e = extOf(f.path);
+  if (textExts.contains(e)) {
+    Navigator.push(context, MaterialPageRoute(builder: (_) => TextViewerPage(file: f)));
+  } else if (e == 'zip') {
+    Navigator.push(context, MaterialPageRoute(builder: (_) => ZipPage(file: f)));
+  } else {
+    OpenFilex.open(f.path);
+  }
+}
+
+String uniqueDest(String dir, String name) {
+  var p = '$dir/$name';
+  if (FileSystemEntity.typeSync(p) == FileSystemEntityType.notFound) return p;
+  final dot = name.lastIndexOf('.');
+  final base = dot > 0 ? name.substring(0, dot) : name;
+  final ext = dot > 0 ? name.substring(dot) : '';
+  var i = 1;
+  while (true) {
+    p = '$dir/${base}_$i$ext';
+    if (FileSystemEntity.typeSync(p) == FileSystemEntityType.notFound) return p;
+    i++;
+  }
+}
+
+Future<void> copyEntity(FileSystemEntity e, String dest) async {
+  if (e is File) {
+    await e.copy(dest);
+  } else if (e is Directory) {
+    await Directory(dest).create(recursive: true);
+    await for (final c in e.list(followLinks: false)) {
+      await copyEntity(c, '$dest/${baseName(c.path)}');
+    }
+  }
+}
+
+/// نقل أو نسخ ملف/مجلد إلى مجلد آخر (يعمل بين الداخلي والخارجي).
+Future<void> transfer(FileSystemEntity e, String destDir, {required bool move}) async {
+  if (e is Directory && (destDir == e.path || destDir.startsWith('${e.path}/'))) {
+    throw Exception('into itself');
+  }
+  final dest = uniqueDest(destDir, baseName(e.path));
+  if (move) {
+    try {
+      await e.rename(dest);
+      return;
+    } on FileSystemException {
+      // مثلا النقل بين وحدتي تخزين: ننسخ ثم نحذف الأصل
+    }
+  }
+  await copyEntity(e, dest);
+  if (move) await e.delete(recursive: true);
+}
+
 Future<List<File>> scanAll(Directory root) async {
   final out = <File>[];
   Future<void> walk(Directory d) async {
@@ -469,13 +531,18 @@ class FileTile extends StatelessWidget {
       elevation: 0,
       margin: const EdgeInsets.symmetric(vertical: 4),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      child: ListTile(
-        leading: leadingFor(file, avatar),
-        title: Text(baseName(file.path), maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: Text('${fmtSize(context, stat.size)} · ${fmtDate(stat.modified)}',
-            style: TextStyle(color: cs.onSurfaceVariant)),
-        onTap: () => OpenFilex.open(file.path),
-        onLongPress: onLongPress,
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: ListTile(
+          leading: leadingFor(file, avatar),
+          title: Text(baseName(file.path), maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text(fmtDateTime(stat.modified),
+              style: TextStyle(color: cs.onSurfaceVariant)),
+          trailing: Text(fmtSize(context, stat.size),
+              style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13)),
+          onTap: () => openFile(context, file),
+          onLongPress: onLongPress,
+        ),
       ),
     );
   }
@@ -487,11 +554,11 @@ class FileListPage extends StatelessWidget {
   final bool grid;
   const FileListPage(this.title, this.files, {super.key, this.grid = false});
 
-  Widget _cell(File f) {
+  Widget _cell(BuildContext context, File f) {
     final isVideo = catOf(f.path) == Cat.video;
     final broken = const Icon(Icons.broken_image_outlined);
     return InkWell(
-      onTap: () => OpenFilex.open(f.path),
+      onTap: () => openFile(context, f),
       child: Stack(fit: StackFit.expand, children: [
         isVideo
             ? NativeThumb(
@@ -515,7 +582,7 @@ class FileListPage extends StatelessWidget {
         gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: 3, mainAxisSpacing: 4, crossAxisSpacing: 4),
         itemCount: files.length,
-        itemBuilder: (_, i) => _cell(files[i]),
+        itemBuilder: (ctx, i) => _cell(ctx, files[i]),
       );
     } else {
       body = ListView.builder(
@@ -525,7 +592,9 @@ class FileListPage extends StatelessWidget {
       );
     }
     return Scaffold(
-        appBar: AppBar(title: Text(title), backgroundColor: Colors.transparent), body: body);
+        appBar: AppBar(
+            title: Text('$title · ${files.length}'), backgroundColor: Colors.transparent),
+        body: body);
   }
 }
 
@@ -705,6 +774,19 @@ class _HomePageState extends State<HomePage> {
       child: ListView(padding: const EdgeInsets.all(20), children: [
         const Text('AL files', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
         const SizedBox(height: 16),
+        Text(tr(context, 'الفئات', 'Categories'),
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 10),
+        GridView.count(
+          crossAxisCount: 3,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 10,
+          crossAxisSpacing: 10,
+          childAspectRatio: 0.95,
+          children: [for (final c in Cat.values) _catCell(c)],
+        ),
+        const SizedBox(height: 16),
         Card(
           elevation: 0,
           clipBehavior: Clip.antiAlias,
@@ -719,19 +801,6 @@ class _HomePageState extends State<HomePage> {
         ),
         const SizedBox(height: 8),
         _externalCard(cs),
-        const SizedBox(height: 16),
-        Text(tr(context, 'الفئات', 'Categories'),
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 10),
-        GridView.count(
-          crossAxisCount: 3,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 10,
-          crossAxisSpacing: 10,
-          childAspectRatio: 0.95,
-          children: [for (final c in Cat.values) _catCell(c)],
-        ),
         const SizedBox(height: 12),
         if (trashEnabled.value)
           _actionCard(
@@ -1091,6 +1160,7 @@ class BrowsePage extends StatefulWidget {
 
 class _BrowsePageState extends State<BrowsePage> {
   List<FileSystemEntity> items = [];
+  Map<String, int> counts = {};
 
   @override
   void initState() {
@@ -1105,18 +1175,36 @@ class _BrowsePageState extends State<BrowsePage> {
         if ((a is Directory) != (b is Directory)) return a is Directory ? -1 : 1;
         return baseName(a.path).toLowerCase().compareTo(baseName(b.path).toLowerCase());
       });
-      setState(() => items = l);
+      final c = <String, int>{};
+      for (final e in l) {
+        if (e is Directory) {
+          try {
+            c[e.path] = e.listSync().where((x) => !baseName(x.path).startsWith('.')).length;
+          } catch (_) {
+            c[e.path] = 0;
+          }
+        }
+      }
+      setState(() {
+        items = l;
+        counts = c;
+      });
     } catch (_) {
-      setState(() => items = []);
+      setState(() {
+        items = [];
+        counts = {};
+      });
     }
   }
+
+  void _snack(String msg) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
 
   Future<void> _delete(FileSystemEntity e) async {
     if (trashEnabled.value) {
       await moveToTrash(e);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(tr(context, 'تم النقل إلى سلة المحذوفات', 'Moved to recycle bin'))));
+      _snack(tr(context, 'تم النقل إلى سلة المحذوفات', 'Moved to recycle bin'));
     } else {
       final ok = await confirmDialog(
           context, tr(context, 'سيتم الحذف نهائيا. متابعة؟', 'This will be deleted permanently. Continue?'));
@@ -1126,11 +1214,38 @@ class _BrowsePageState extends State<BrowsePage> {
     _refresh();
   }
 
+  Future<void> _transfer(FileSystemEntity e, bool move) async {
+    final target = await Navigator.push<String>(
+        context, MaterialPageRoute(builder: (_) => const FolderPickerPage()));
+    if (target == null || !mounted) return;
+    if (move && e.parent.path == target) {
+      _snack(tr(context, 'الملف موجود في هذا المجلد أصلا', 'Already in this folder'));
+      return;
+    }
+    try {
+      await transfer(e, target, move: move);
+      if (!mounted) return;
+      _snack(move ? tr(context, 'تم النقل', 'Moved') : tr(context, 'تم النسخ', 'Copied'));
+    } catch (_) {
+      if (!mounted) return;
+      _snack(tr(context, 'تعذر إكمال العملية', 'Could not complete the operation'));
+    }
+    _refresh();
+  }
+
   Future<void> _menu(FileSystemEntity e) async {
     final action = await showModalBottomSheet<String>(
       context: context,
       builder: (ctx) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+              leading: const Icon(Icons.drive_file_move_outlined),
+              title: Text(tr(ctx, 'نقل إلى...', 'Move to...')),
+              onTap: () => Navigator.pop(ctx, 'move')),
+          ListTile(
+              leading: const Icon(Icons.copy_outlined),
+              title: Text(tr(ctx, 'نسخ إلى...', 'Copy to...')),
+              onTap: () => Navigator.pop(ctx, 'copy')),
           ListTile(
               leading: const Icon(Icons.edit_outlined),
               title: Text(tr(ctx, 'إعادة تسمية', 'Rename')),
@@ -1145,6 +1260,10 @@ class _BrowsePageState extends State<BrowsePage> {
     if (!mounted) return;
     if (action == 'delete') {
       await _delete(e);
+    } else if (action == 'move') {
+      await _transfer(e, true);
+    } else if (action == 'copy') {
+      await _transfer(e, false);
     } else if (action == 'rename') {
       final c = TextEditingController(text: baseName(e.path));
       final name = await showDialog<String>(
@@ -1170,33 +1289,51 @@ class _BrowsePageState extends State<BrowsePage> {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     final title = widget.title ??
         (widget.isRoot ? tr(context, 'التخزين الداخلي', 'Internal storage') : baseName(widget.dir.path));
+    final dirs = items.whereType<Directory>().length;
+    final files = items.length - dirs;
     final body = items.isEmpty
         ? Center(child: Text(tr(context, 'المجلد فارغ', 'Folder is empty')))
         : ListView.builder(
             padding: const EdgeInsets.all(16),
-            itemCount: items.length,
+            itemCount: items.length + 1,
             itemBuilder: (_, i) {
-              final e = items[i];
+              if (i == 0) {
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text(
+                      '$dirs ${tr(context, 'مجلد', 'folders')} · $files ${tr(context, 'ملف', 'files')}',
+                      style: TextStyle(color: cs.onSurfaceVariant)),
+                );
+              }
+              final e = items[i - 1];
               if (e is File) return FileTile(e, onLongPress: () => _menu(e));
               final st = specialFolders[baseName(e.path).toLowerCase()];
               return Card(
                 elevation: 0,
                 margin: const EdgeInsets.symmetric(vertical: 4),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                child: ListTile(
-                  leading: CircleAvatar(
-                      backgroundColor:
-                          st != null ? st.color.withAlpha(45) : const Color(0xFFFEF3C7),
-                      foregroundColor: st?.color ?? const Color(0xFFB45309),
-                      child: Icon(st?.icon ?? Icons.folder_outlined)),
-                  title: Text(baseName(e.path)),
-                  onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => BrowsePage(dir: Directory(e.path)))),
-                  onLongPress: () => _menu(e),
+                child: Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: ListTile(
+                    leading: CircleAvatar(
+                        backgroundColor:
+                            st != null ? st.color.withAlpha(45) : const Color(0xFFFEF3C7),
+                        foregroundColor: st?.color ?? const Color(0xFFB45309),
+                        child: Icon(st?.icon ?? Icons.folder_outlined)),
+                    title: Text(baseName(e.path), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(fmtDateTime(e.statSync().modified),
+                        style: TextStyle(color: cs.onSurfaceVariant)),
+                    trailing: Text('${counts[e.path] ?? 0} ${tr(context, 'عنصر', 'items')}',
+                        style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13)),
+                    onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => BrowsePage(dir: Directory(e.path)))),
+                    onLongPress: () => _menu(e),
+                  ),
                 ),
               );
             },
@@ -1217,3 +1354,293 @@ class _BrowsePageState extends State<BrowsePage> {
         appBar: AppBar(title: Text(title), backgroundColor: Colors.transparent), body: body);
   }
 }
+
+// ---------- اختيار مجلد (للنقل والنسخ) ----------
+class FolderPickerPage extends StatefulWidget {
+  final Directory? start;
+  const FolderPickerPage({super.key, this.start});
+  @override
+  State<FolderPickerPage> createState() => _FolderPickerPageState();
+}
+
+class _FolderPickerPageState extends State<FolderPickerPage> {
+  late Directory dir;
+  List<Directory> subs = [];
+  ExtStorage? ext;
+  bool get isTop => widget.start == null;
+
+  @override
+  void initState() {
+    super.initState();
+    dir = widget.start ?? Directory(rootPath);
+    try {
+      subs = dir.listSync().whereType<Directory>().where((d) => !baseName(d.path).startsWith('.')).toList()
+        ..sort((a, b) => baseName(a.path).toLowerCase().compareTo(baseName(b.path).toLowerCase()));
+    } catch (_) {
+      subs = [];
+    }
+    if (isTop) {
+      externalStorage().then((x) {
+        if (mounted) setState(() => ext = x);
+      });
+    }
+  }
+
+  Future<void> _open(Directory d) async {
+    final r = await Navigator.push<String>(
+        context, MaterialPageRoute(builder: (_) => FolderPickerPage(start: d)));
+    if (r != null && mounted) Navigator.pop(context, r);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final x = ext;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(isTop ? tr(context, 'اختر المجلد', 'Choose a folder') : baseName(dir.path)),
+        backgroundColor: Colors.transparent,
+      ),
+      body: ListView(children: [
+        if (x != null)
+          ListTile(
+            leading: const Icon(Icons.sd_card_outlined),
+            title: Text(tr(context, 'التخزين الخارجي', 'External storage')),
+            onTap: () => _open(Directory(x.path)),
+          ),
+        for (final d in subs)
+          ListTile(
+            leading: const Icon(Icons.folder_outlined),
+            title: Text(baseName(d.path)),
+            onTap: () => _open(d),
+          ),
+      ]),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: FilledButton.icon(
+            onPressed: () => Navigator.pop(context, dir.path),
+            icon: const Icon(Icons.check),
+            label: Text(isTop
+                ? tr(context, 'اختيار التخزين الداخلي', 'Select internal storage')
+                : tr(context, 'اختيار هذا المجلد', 'Select this folder')),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------- قارئ النصوص ----------
+class TextViewerPage extends StatefulWidget {
+  final File file;
+  const TextViewerPage({super.key, required this.file});
+  @override
+  State<TextViewerPage> createState() => _TextViewerPageState();
+}
+
+class _TextViewerPageState extends State<TextViewerPage> {
+  static const limit = 3 * 1024 * 1024;
+  List<String>? lines;
+  bool truncated = false;
+  double fontSize = 16;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final len = await widget.file.length();
+      final raf = await widget.file.open();
+      final bytes = await raf.read(len > limit ? limit : len);
+      await raf.close();
+      final text = utf8.decode(bytes, allowMalformed: true);
+      if (!mounted) return;
+      setState(() {
+        lines = text.split('\n');
+        truncated = len > limit;
+      });
+    } catch (_) {
+      if (mounted) setState(() => lines = []);
+    }
+  }
+
+  static final _rtl = RegExp(r'[\u0590-\u08FF]');
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final l = lines;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(baseName(widget.file.path), overflow: TextOverflow.ellipsis),
+        backgroundColor: Colors.transparent,
+        actions: [
+          IconButton(
+              icon: const Icon(Icons.text_decrease),
+              onPressed: () => setState(() => fontSize = (fontSize - 2).clamp(10, 40))),
+          IconButton(
+              icon: const Icon(Icons.text_increase),
+              onPressed: () => setState(() => fontSize = (fontSize + 2).clamp(10, 40))),
+        ],
+      ),
+      body: l == null
+          ? const Center(child: CircularProgressIndicator())
+          : l.isEmpty
+              ? Center(child: Text(tr(context, 'الملف فارغ', 'The file is empty')))
+              : SelectionArea(
+                  child: ListView.builder(
+                    padding: const EdgeInsets.all(16),
+                    itemCount: l.length + (truncated ? 1 : 0),
+                    itemBuilder: (_, i) {
+                      if (i == l.length) {
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: Text(
+                              tr(context, '... تم عرض أول 3 ميجابايت فقط', '... showing the first 3 MB only'),
+                              style: TextStyle(color: cs.onSurfaceVariant)),
+                        );
+                      }
+                      final line = l[i];
+                      return Text(
+                        line.isEmpty ? ' ' : line,
+                        textDirection: _rtl.hasMatch(line) ? TextDirection.rtl : TextDirection.ltr,
+                        style: TextStyle(fontSize: fontSize, height: 1.5),
+                      );
+                    },
+                  ),
+                ),
+    );
+  }
+}
+
+// ---------- عارض ومستخرج ملفات ZIP ----------
+class ZipPage extends StatefulWidget {
+  final File file;
+  const ZipPage({super.key, required this.file});
+  @override
+  State<ZipPage> createState() => _ZipPageState();
+}
+
+class _ZipPageState extends State<ZipPage> {
+  List<Map<dynamic, dynamic>>? entries;
+  bool failed = false;
+  bool busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await _nativeCh.invokeMethod<List<dynamic>>('zipList', {'path': widget.file.path});
+      if (!mounted) return;
+      setState(() {
+        entries = r?.map((e) => Map<dynamic, dynamic>.from(e as Map)).toList();
+        failed = r == null;
+      });
+    } catch (_) {
+      if (mounted) setState(() => failed = true);
+    }
+  }
+
+  Future<void> _extractTo(String parentDir) async {
+    final name = baseName(widget.file.path);
+    final dot = name.lastIndexOf('.');
+    final stem = dot > 0 ? name.substring(0, dot) : name;
+    final dest = uniqueDest(parentDir, stem);
+    setState(() => busy = true);
+    var n = -1;
+    try {
+      n = (await _nativeCh.invokeMethod<int>('zipExtract', {'path': widget.file.path, 'dest': dest})) ?? -1;
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() => busy = false);
+    if (n < 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tr(context, 'تعذر استخراج الملف', 'Could not extract the file'))));
+      return;
+    }
+    Navigator.pushReplacement(
+        context, MaterialPageRoute(builder: (_) => BrowsePage(dir: Directory(dest), title: stem)));
+  }
+
+  Future<void> _extractElsewhere() async {
+    final target = await Navigator.push<String>(
+        context, MaterialPageRoute(builder: (_) => const FolderPickerPage()));
+    if (target != null) await _extractTo(target);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final list = entries;
+    Widget body;
+    if (failed) {
+      body = Center(child: Text(tr(context, 'تعذر قراءة الملف المضغوط', 'Could not read the archive')));
+    } else if (list == null) {
+      body = const Center(child: CircularProgressIndicator());
+    } else {
+      body = ListView.builder(
+        itemCount: list.length,
+        itemBuilder: (_, i) {
+          final e = list[i];
+          final isDir = e['dir'] == true;
+          final size = (e['size'] as num?)?.toInt() ?? -1;
+          return Directionality(
+            textDirection: TextDirection.ltr,
+            child: ListTile(
+              dense: true,
+              leading: Icon(isDir ? Icons.folder_outlined : Icons.insert_drive_file_outlined),
+              title: Text('${e['name']}', maxLines: 1, overflow: TextOverflow.ellipsis),
+              trailing: (isDir || size < 0)
+                  ? null
+                  : Text(fmtSize(context, size),
+                      style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
+            ),
+          );
+        },
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+            list == null
+                ? baseName(widget.file.path)
+                : '${baseName(widget.file.path)} · ${list.length}',
+            overflow: TextOverflow.ellipsis),
+        backgroundColor: Colors.transparent,
+      ),
+      body: busy ? const Center(child: CircularProgressIndicator()) : body,
+      bottomNavigationBar: (failed || list == null || busy)
+          ? null
+          : SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () => _extractTo(widget.file.parent.path),
+                      icon: const Icon(Icons.unarchive_outlined),
+                      label: Text(tr(context, 'استخراج هنا', 'Extract here')),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _extractElsewhere,
+                      icon: const Icon(Icons.drive_file_move_outlined),
+                      label: Text(tr(context, 'استخراج إلى...', 'Extract to...')),
+                    ),
+                  ),
+                ]),
+              ),
+            ),
+    );
+  }
+}
+
