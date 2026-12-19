@@ -74,6 +74,50 @@ jobs:
                                   }
                                   result.success(out)
                               }
+                              "zipList" -> pool.execute {
+                                  var out: List<Map<String, Any>>? = null
+                                  try {
+                                      val list = ArrayList<Map<String, Any>>()
+                                      java.util.zip.ZipFile(path!!).use { z ->
+                                          val en = z.entries()
+                                          while (en.hasMoreElements()) {
+                                              val e = en.nextElement()
+                                              list.add(mapOf("name" to e.name, "size" to e.size, "dir" to e.isDirectory))
+                                          }
+                                      }
+                                      out = list
+                                  } catch (e: Throwable) {
+                                  }
+                                  runOnUiThread { result.success(out) }
+                              }
+                              "zipExtract" -> pool.execute {
+                                  var count = -1
+                                  try {
+                                      val dest = java.io.File(call.argument<String>("dest")!!)
+                                      dest.mkdirs()
+                                      val destPath = dest.canonicalPath
+                                      var n = 0
+                                      java.util.zip.ZipFile(path!!).use { z ->
+                                          val en = z.entries()
+                                          while (en.hasMoreElements()) {
+                                              val e = en.nextElement()
+                                              val f = java.io.File(dest, e.name)
+                                              val cp = f.canonicalPath
+                                              if (cp != destPath && !cp.startsWith(destPath + java.io.File.separator)) continue
+                                              if (e.isDirectory) {
+                                                  f.mkdirs()
+                                              } else {
+                                                  f.parentFile?.mkdirs()
+                                                  z.getInputStream(e).use { ins -> f.outputStream().use { outs -> ins.copyTo(outs) } }
+                                                  n++
+                                              }
+                                          }
+                                      }
+                                      count = n
+                                  } catch (e: Throwable) {
+                                  }
+                                  runOnUiThread { result.success(count) }
+                              }
                               "apkIcon" -> pool.execute {
                                   var bytes: ByteArray? = null
                                   try {
@@ -572,3 +616,4 @@ jobs:
         with:
           name: AL-files-v2.0
           path: build/app/outputs/flutter-apk/app-release.apk
+٢
