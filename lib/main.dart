@@ -7,16 +7,22 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:video_player/video_player.dart';
 
-const appVersion = '2.0';
+const appVersion = '2.5';
 
 // ---------- الإعدادات ----------
 final appLang = ValueNotifier<String>('ar');
 final appTheme = ValueNotifier<ThemeMode>(ThemeMode.system);
 final trashEnabled = ValueNotifier<bool>(true);
+final showHidden = ValueNotifier<bool>(false);
+final favorites = ValueNotifier<Set<String>>(<String>{});
 
 Future<File> _settingsFile() async =>
     File('${(await getApplicationSupportDirectory()).path}/settings.txt');
+Future<File> _favFile() async =>
+    File('${(await getApplicationSupportDirectory()).path}/favorites.txt');
 
 Future<void> loadSettings() async {
   try {
@@ -24,24 +30,189 @@ Future<void> loadSettings() async {
     if (await f.exists()) {
       final p = (await f.readAsString()).split(',');
       if (p.length >= 2) {
-        appLang.value = p[0];
+        appLang.value = const ['ar', 'en', 'fa'].contains(p[0]) ? p[0] : 'ar';
         appTheme.value =
             ThemeMode.values.firstWhere((m) => m.name == p[1], orElse: () => ThemeMode.system);
       }
       if (p.length >= 3) trashEnabled.value = p[2] == '1';
+      if (p.length >= 4) showHidden.value = p[3] == '1';
+    }
+  } catch (_) {}
+  try {
+    final f = await _favFile();
+    if (await f.exists()) {
+      favorites.value = (await f.readAsLines()).where((l) => l.isNotEmpty).toSet();
     }
   } catch (_) {}
 }
 
 Future<void> saveSettings() async {
   try {
-    await (await _settingsFile())
-        .writeAsString('${appLang.value},${appTheme.value.name},${trashEnabled.value ? 1 : 0}');
+    await (await _settingsFile()).writeAsString(
+        '${appLang.value},${appTheme.value.name},${trashEnabled.value ? 1 : 0},${showHidden.value ? 1 : 0}');
   } catch (_) {}
 }
 
-String tr(BuildContext c, String ar, String en) =>
-    Localizations.localeOf(c).languageCode == 'ar' ? ar : en;
+Future<void> saveFavorites() async {
+  try {
+    await (await _favFile()).writeAsString(favorites.value.join('\n'));
+  } catch (_) {}
+}
+
+void toggleFavorite(String path) {
+  final s = {...favorites.value};
+  if (!s.remove(path)) s.add(path);
+  favorites.value = s;
+  saveFavorites();
+}
+
+String tr(BuildContext c, String ar, String en) {
+  final l = Localizations.localeOf(c).languageCode;
+  if (l == 'ar') return ar;
+  if (l == 'fa') return faMap[ar] ?? en;
+  return en;
+}
+
+// ترجمة الفارسية: المفتاح هو النص العربي
+const faMap = <String, String>{
+  '... تم عرض أول 3 ميجابايت فقط': '... فقط 3 مگابایت اول نمایش داده شد',
+  'آخر تعديل': 'آخرین تغییر',
+  'أخرى': 'سایر',
+  'إجمالي الملفات': 'مجموع فایل‌ها',
+  'إظهار الملفات المخفية': 'نمایش فایل‌های پنهان',
+  'إعادة تسمية': 'تغییر نام',
+  'إغلاق': 'بستن',
+  'إفراغ السلة': 'خالی کردن سطل',
+  'إلغاء': 'لغو',
+  'إنشاء': 'ساخت',
+  'ابحث عن ملف...': 'جستجوی فایل...',
+  'اختر المجلد': 'پوشه را انتخاب کنید',
+  'اختيار التخزين الداخلي': 'انتخاب حافظه داخلی',
+  'اختيار هذا المجلد': 'انتخاب این پوشه',
+  'استخراج إلى...': 'استخراج به...',
+  'استخراج هنا': 'استخراج در اینجا',
+  'استعادة': 'بازیابی',
+  'اسمح للتطبيق بتثبيت التطبيقات من الإعدادات': 'در تنظیمات اجازه نصب برنامه را به این برنامه بدهید',
+  'اسمح لهذا التطبيق باستخدام Shizuku ليصل إلى مجلدات Android/data و Android/obb.': 'به این برنامه اجازه دهید از Shizuku استفاده کند تا به پوشه‌های Android/data و Android/obb دسترسی پیدا کند.',
+  'اضغط المجلدات أولا (ZIP) ثم شاركها': 'ابتدا پوشه‌ها را فشرده (ZIP) و سپس به اشتراک بگذارید',
+  'الإصدار': 'نسخه',
+  'الإعدادات': 'تنظیمات',
+  'الاسم': 'نام',
+  'التاريخ': 'تاریخ',
+  'التخزين الخارجي': 'حافظه خارجی',
+  'التخزين الداخلي': 'حافظه داخلی',
+  'التطبيقات': 'برنامه‌ها',
+  'التفاصيل': 'جزئیات',
+  'التنزيلات': 'دانلودها',
+  'الحجم': 'اندازه',
+  'الحذف نهائي ومباشر': 'حذف دائمی و فوری است',
+  'الرئيسية': 'خانه',
+  'السلة فارغة': 'سطل بازیافت خالی است',
+  'الصوتيات': 'صوتی',
+  'الصور': 'تصاویر',
+  'الفئات': 'دسته‌ها',
+  'الفيديو': 'ویدیوها',
+  'اللغة': 'زبان',
+  'المجلد فارغ': 'پوشه خالی است',
+  'المسار': 'مسیر',
+  'المستندات': 'اسناد',
+  'المظهر': 'ظاهر',
+  'المفضلة': 'علاقه‌مندی‌ها',
+  'الملف فارغ': 'فایل خالی است',
+  'الملف كبير جدا للتعديل': 'فایل برای ویرایش بسیار بزرگ است',
+  'الملفات الحديثة': 'فایل‌های اخیر',
+  'الملفات المحذوفة تبقى 30 يوما': 'فایل‌های حذف‌شده 30 روز نگه داشته می‌شوند',
+  'النظام': 'سیستم',
+  'النوع': 'نوع',
+  'بايت': 'بایت',
+  'بحث': 'جستجو',
+  'تأكيد': 'تأیید',
+  'تثبيت التطبيق': 'نصب برنامه',
+  'تجاهل التعديلات غير المحفوظة؟': 'تغییرات ذخیره‌نشده نادیده گرفته شوند؟',
+  'تحديد الكل': 'انتخاب همه',
+  'تحليل التخزين': 'تحلیل حافظه',
+  'ترتيب تصاعدي': 'ترتیب صعودی',
+  'ترتيب تنازلي': 'ترتیب نزولی',
+  'تصفح': 'مرور',
+  'تعديل': 'ویرایش',
+  'تعذر إعادة التسمية': 'تغییر نام ممکن نشد',
+  'تعذر إكمال العملية': 'انجام عملیات ممکن نشد',
+  'تعذر إكمال بعض العناصر': 'برخی موارد کامل نشدند',
+  'تعذر إنشاء ملف ZIP': 'ساخت فایل ZIP ممکن نشد',
+  'تعذر استخراج الملف': 'استخراج فایل ممکن نشد',
+  'تعذر الإنشاء هنا': 'ساخت در اینجا ممکن نشد',
+  'تعذر الحفظ': 'ذخیره ممکن نشد',
+  'تعذر تشغيل هذا الملف': 'پخش این فایل ممکن نشد',
+  'تعذر عرض الصورة': 'نمایش تصویر ممکن نشد',
+  'تعذر فتح الملف': 'باز کردن فایل ممکن نشد',
+  'تعذر قراءة الملف المضغوط': 'خواندن فایل فشرده ممکن نشد',
+  'تعذر قراءة ملف PDF': 'خواندن فایل PDF ممکن نشد',
+  'تم إنشاء': 'ساخته شد',
+  'تم الحفظ': 'ذخیره شد',
+  'تم النسخ': 'کپی شد',
+  'تم النقل': 'منتقل شد',
+  'تم النقل إلى سلة المحذوفات': 'به سطل بازیافت منتقل شد',
+  'تم تحديث المفضلة': 'علاقه‌مندی‌ها به‌روز شد',
+  'تمت العملية': 'انجام شد',
+  'تنظيف الهاتف': 'پاکسازی گوشی',
+  'جيجابايت': 'گیگابایت',
+  'حدد الملفات بالضغط المطوّل ثم اختر ضغط (ZIP)': 'فایل‌ها را با نگه داشتن انتخاب کنید و سپس فشرده‌سازی (ZIP) را بزنید',
+  'حذف': 'حذف',
+  'حذف المحدد': 'حذف موارد انتخاب‌شده',
+  'حذف كل العناصر نهائيا؟': 'همه موارد برای همیشه حذف شوند؟',
+  'حذف نهائي': 'حذف دائمی',
+  'حذف هذا العنصر نهائيا؟': 'این مورد برای همیشه حذف شود؟',
+  'حفظ': 'ذخیره',
+  'خدمة Shizuku غير مشغّلة. ثبّت تطبيق Shizuku وشغّله (عبر التصحيح اللاسلكي أو ADB) ثم ارجع إلى هنا.': 'سرویس Shizuku فعال نیست. برنامه Shizuku را نصب و اجرا کنید (با اشکال‌زدایی بی‌سیم یا ADB) و سپس برگردید.',
+  'سلة المحذوفات': 'سطل بازیافت',
+  'سيتم الحذف نهائيا. متابعة؟': 'حذف دائمی انجام می‌شود. ادامه می‌دهید؟',
+  'صنع بواسطة Aqil mohammadi': 'ساخته‌شده توسط Aqil mohammadi',
+  'ضغط': 'فشرده‌سازی',
+  'عرض كنص': 'نمایش به صورت متن',
+  'عنصر': 'مورد',
+  'غير مشغّل': 'غیرفعال',
+  'فاتح': 'روشن',
+  'فارغة': 'خالی',
+  'فتح': 'باز کردن',
+  'فتح Shizuku': 'باز کردن Shizuku',
+  'فتح بتطبيق آخر': 'باز کردن با برنامه دیگر',
+  'فرز': 'مرتب‌سازی',
+  'كيلوبايت': 'کیلوبایت',
+  'لا توجد بطاقة SD': 'کارت SD پیدا نشد',
+  'لا توجد عناصر مفضلة': 'هنوز موردی در علاقه‌مندی‌ها نیست',
+  'لا توجد ملفات': 'فایلی وجود ندارد',
+  'لا توجد نتائج': 'نتیجه‌ای یافت نشد',
+  'لا يوجد شيء للتنظيف': 'چیزی برای پاکسازی نیست',
+  'ليلي': 'شب',
+  'ما الذي يستهلك المساحة؟': 'چه چیزی فضا را اشغال کرده است؟',
+  'متصل: يمكن فتح Android/data و obb': 'متصل: Android/data و obb در دسترس است',
+  'مجلد': 'پوشه',
+  'مجلد جديد': 'پوشه جدید',
+  'محاولة عادية': 'تلاش عادی',
+  'مشاركة': 'اشتراک‌گذاری',
+  'ملف': 'فایل',
+  'ملف YAML (yml)': 'فایل YAML (yml)',
+  'ملف YAML جديد': 'فایل YAML جدید',
+  'ملف ZIP': 'فایل ZIP',
+  'ملف بصيغة أخرى': 'فایل با پسوند دیگر',
+  'ملف جديد': 'فایل جدید',
+  'ملف نصي TXT': 'فایل متنی TXT',
+  'ملف نصي جديد': 'فایل متنی جدید',
+  'ملفات التثبيت APK': 'فایل‌های نصب APK',
+  'ملفات كبيرة (+50 ميجابايت)': 'فایل‌های بزرگ (بیش از 50 مگابایت)',
+  'ملفات كبيرة وملفات تثبيت': 'فایل‌های بزرگ و فایل‌های نصب',
+  'ملفات مكررة': 'فایل‌های تکراری',
+  'منح الإذن': 'اعطای مجوز',
+  'ميجابايت': 'مگابایت',
+  'نحتاج إذن الوصول إلى الملفات': 'برای دسترسی به فایل‌ها مجوز لازم است',
+  'نسخ': 'کپی',
+  'نسخ إلى...': 'کپی به...',
+  'نسخة مكررة': 'نسخه',
+  'نقل': 'انتقال',
+  'نقل إلى...': 'انتقال به...',
+  'يعمل، ويحتاج إلى إذن': 'فعال است و به مجوز نیاز دارد',
+  'يوم متبقي': 'روز باقی مانده',
+};
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -64,10 +235,10 @@ class MyFilesApp extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge([appLang, appTheme]),
         builder: (context, _) => MaterialApp(
-          title: 'AL files',
+          title: 'Files',
           debugShowCheckedModeBanner: false,
           locale: Locale(appLang.value),
-          supportedLocales: const [Locale('ar'), Locale('en')],
+          supportedLocales: const [Locale('ar'), Locale('en'), Locale('fa')],
           localizationsDelegates: const [
             GlobalMaterialLocalizations.delegate,
             GlobalWidgetsLocalizations.delegate,
@@ -99,11 +270,11 @@ class CatInfo {
 
 const catInfo = <Cat, CatInfo>{
   Cat.images: CatInfo('الصور', 'Images', Icons.image_outlined, Color(0xFF1D4ED8),
-      Color(0xFFDBEAFE), ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic']),
+      Color(0xFFDBEAFE), ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'bmp']),
   Cat.video: CatInfo('الفيديو', 'Videos', Icons.videocam_outlined, Color(0xFFB91C1C),
-      Color(0xFFFEE2E2), ['mp4', 'mkv', 'avi', 'mov', '3gp']),
+      Color(0xFFFEE2E2), ['mp4', 'mkv', 'avi', 'mov', '3gp', 'webm', 'm4v']),
   Cat.audio: CatInfo('الصوتيات', 'Audio', Icons.music_note_outlined, Color(0xFF6D28D9),
-      Color(0xFFEDE9FE), ['mp3', 'm4a', 'wav', 'aac', 'ogg', 'flac']),
+      Color(0xFFEDE9FE), ['mp3', 'm4a', 'wav', 'aac', 'ogg', 'flac', 'opus']),
   Cat.docs: CatInfo('المستندات', 'Documents', Icons.description_outlined, Color(0xFF047857),
       Color(0xFFD1FAE5), ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt']),
   Cat.downloads: CatInfo('التنزيلات', 'Downloads', Icons.download_outlined,
@@ -169,18 +340,37 @@ String fmtDateTime(DateTime d) {
   return '${d.year}/${d.month}/${d.day} ${two(d.hour)}:${two(d.minute)}';
 }
 
-const textExts = {'txt', 'log', 'md', 'json', 'csv', 'xml', 'ini', 'conf', 'srt'};
+const textExts = {
+  'txt', 'log', 'md', 'json', 'csv', 'xml', 'ini', 'conf', 'srt', 'yml', 'yaml', 'toml',
+  'properties', 'gradle', 'sh', 'html', 'css', 'js', 'dart', 'kt', 'java', 'py', 'sql', 'cfg'
+};
 
-/// يفتح الملف داخل التطبيق (نصوص وzip) أو بتطبيق النظام لبقية الأنواع.
+String shq(String s) => "'${s.replaceAll("'", r"'\''")}'";
+
+FileSystemEntity entityOf(String p) =>
+    FileSystemEntity.isDirectorySync(p) ? Directory(p) : File(p);
+
+/// يفتح أي ملف داخل التطبيق نفسه. ما لا يمكن عرضه تظهر له صفحة تفاصيل.
 void openFile(BuildContext context, File f) {
   final e = extOf(f.path);
+  final cat = catOf(f.path);
+  Widget page;
   if (textExts.contains(e)) {
-    Navigator.push(context, MaterialPageRoute(builder: (_) => TextViewerPage(file: f)));
-  } else if (e == 'zip') {
-    Navigator.push(context, MaterialPageRoute(builder: (_) => ZipPage(file: f)));
+    page = TextViewerPage(file: f);
+  } else if (e == 'zip' || e == 'jar') {
+    page = ZipPage(file: f);
+  } else if (cat == Cat.images) {
+    page = ImageViewerPage(file: f);
+  } else if (cat == Cat.video || cat == Cat.audio) {
+    page = MediaPlayerPage(file: f);
+  } else if (e == 'pdf') {
+    page = PdfViewerPage(file: f);
+  } else if (e == 'apk') {
+    page = ApkPage(file: f);
   } else {
-    OpenFilex.open(f.path);
+    page = FileInfoPage(file: f);
   }
+  Navigator.push(context, MaterialPageRoute(builder: (_) => page));
 }
 
 String uniqueDest(String dir, String name) {
@@ -411,7 +601,8 @@ List<double> storageNumbers(List<int> s) {
   while (shown < realGb) {
     shown *= 2;
   }
-  final used = (shown - s[1] / 1e9).clamp(0.0, shown);
+  // مثل My Files: السعة المعروضة (64) ناقص المساحة الفارغة محسوبة بالجيجابايت الثنائي (1024^3)
+  final used = (shown - s[1] / 1073741824).clamp(0.0, shown);
   return [used, shown];
 }
 
@@ -514,7 +705,11 @@ Widget leadingFor(File f, Widget avatar) {
 class FileTile extends StatelessWidget {
   final File file;
   final VoidCallback? onLongPress;
-  const FileTile(this.file, {super.key, this.onLongPress});
+  final VoidCallback? onTap;
+  final bool selected;
+  final bool selectMode;
+  const FileTile(this.file,
+      {super.key, this.onLongPress, this.onTap, this.selected = false, this.selectMode = false});
 
   @override
   Widget build(BuildContext context) {
@@ -527,20 +722,29 @@ class FileTile extends StatelessWidget {
       foregroundColor: info?.color ?? const Color(0xFF5B6270),
       child: Icon(info?.icon ?? Icons.insert_drive_file_outlined),
     );
+    final lead = leadingFor(file, avatar);
     return Card(
       elevation: 0,
+      color: selected ? cs.primaryContainer : null,
       margin: const EdgeInsets.symmetric(vertical: 4),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       child: Directionality(
         textDirection: TextDirection.ltr,
         child: ListTile(
-          leading: leadingFor(file, avatar),
+          leading: selectMode
+              ? Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(selected ? Icons.check_circle : Icons.radio_button_unchecked,
+                      color: selected ? cs.primary : cs.onSurfaceVariant),
+                  const SizedBox(width: 8),
+                  lead,
+                ])
+              : lead,
           title: Text(baseName(file.path), maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: Text(fmtDateTime(stat.modified),
               style: TextStyle(color: cs.onSurfaceVariant)),
           trailing: Text(fmtSize(context, stat.size),
               style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13)),
-          onTap: () => openFile(context, file),
+          onTap: onTap ?? () => openFile(context, file),
           onLongPress: onLongPress,
         ),
       ),
@@ -629,6 +833,10 @@ class _HomePageState extends State<HomePage> {
       ok = (await Permission.manageExternalStorage.request()).isGranted ||
           (await Permission.storage.request()).isGranted;
     }
+    try {
+      final t = Directory('$rootPath/.AL_tmp');
+      if (t.existsSync()) t.deleteSync(recursive: true);
+    } catch (_) {}
     final all = ok ? await scanAll(Directory(rootPath)) : <File>[];
     final stats = <File, FileStat>{};
     for (final f in all) {
@@ -772,8 +980,16 @@ class _HomePageState extends State<HomePage> {
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(padding: const EdgeInsets.all(20), children: [
-        const Text('AL files', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 16),
+        Row(children: [
+          const Expanded(
+              child: Text('Files', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold))),
+          IconButton(
+              tooltip: tr(context, 'بحث', 'Search'),
+              icon: const Icon(Icons.search),
+              onPressed: () => Navigator.push(
+                  context, MaterialPageRoute(builder: (_) => SearchPage(files: sorted)))),
+        ]),
+        const SizedBox(height: 8),
         Text(tr(context, 'الفئات', 'Categories'),
             style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         const SizedBox(height: 10),
@@ -819,6 +1035,20 @@ class _HomePageState extends State<HomePage> {
           () => Navigator.push(
                   context, MaterialPageRoute(builder: (_) => CleanPage(sizes: sizes)))
               .then((_) => _load()),
+        ),
+        _actionCard(
+          Icons.star_outline,
+          tr(context, 'المفضلة', 'Favorites'),
+          '${favorites.value.length} ${tr(context, 'عنصر', 'items')}',
+          () => Navigator.push(context, MaterialPageRoute(builder: (_) => const FavoritesPage()))
+              .then((_) => setState(() {})),
+        ),
+        _actionCard(
+          Icons.pie_chart_outline,
+          tr(context, 'تحليل التخزين', 'Analyze storage'),
+          tr(context, 'ما الذي يستهلك المساحة؟', 'What is using your space?'),
+          () => Navigator.push(
+              context, MaterialPageRoute(builder: (_) => AnalyzePage(sizes: sizes))),
         ),
         const SizedBox(height: 8),
         Text(tr(context, 'الملفات الحديثة', 'Recent files'),
@@ -957,6 +1187,45 @@ class _TrashPageState extends State<TrashPage> {
 }
 
 // ---------- صفحة تنظيف الهاتف ----------
+Future<List<List<String>>> findDuplicates(Map<String, int> sizes) async {
+  final bySize = <int, List<String>>{};
+  sizes.forEach((p, s) {
+    if (s >= 100 * 1024) (bySize[s] ??= []).add(p);
+  });
+  final out = <List<String>>[];
+  var processed = 0;
+  for (final e in bySize.entries) {
+    if (e.value.length < 2) continue;
+    if (++processed > 400) break;
+    final bySig = <String, List<String>>{};
+    for (final p in e.value) {
+      try {
+        final raf = await File(p).open();
+        final len = await raf.length();
+        final head = await raf.read(65536);
+        var tail = <int>[];
+        if (len > 131072) {
+          await raf.setPosition(len - 65536);
+          tail = await raf.read(65536);
+        }
+        await raf.close();
+        var h = 1469598103934665603;
+        for (final b in head) {
+          h = (h ^ b) * 1099511628211;
+        }
+        for (final b in tail) {
+          h = (h ^ b) * 1099511628211;
+        }
+        (bySig['$h'] ??= []).add(p);
+      } catch (_) {}
+    }
+    for (final g in bySig.values) {
+      if (g.length > 1) out.add(g);
+    }
+  }
+  return out;
+}
+
 class CleanPage extends StatefulWidget {
   final Map<String, int> sizes;
   const CleanPage({super.key, required this.sizes});
@@ -968,6 +1237,7 @@ class _CleanPageState extends State<CleanPage> {
   static const bigLimit = 50 * 1024 * 1024;
   late List<String> large;
   late List<String> apks;
+  List<List<String>>? dups;
   final sel = <String>{};
 
   @override
@@ -978,6 +1248,9 @@ class _CleanPageState extends State<CleanPage> {
       ..sort((a, b) => widget.sizes[b]!.compareTo(widget.sizes[a]!));
     apks = paths.where((p) => extOf(p) == 'apk').toList()
       ..sort((a, b) => widget.sizes[b]!.compareTo(widget.sizes[a]!));
+    findDuplicates(widget.sizes).then((g) {
+      if (mounted) setState(() => dups = g);
+    });
   }
 
   int get selSize => sel.fold<int>(0, (s, p) => s + (widget.sizes[p] ?? 0));
@@ -986,7 +1259,8 @@ class _CleanPageState extends State<CleanPage> {
     final useTrash = trashEnabled.value;
     if (!useTrash) {
       final ok = await confirmDialog(
-          context, tr(context, 'سيتم الحذف نهائيا. متابعة؟', 'Files will be deleted permanently. Continue?'));
+          context,
+          tr(context, 'سيتم الحذف نهائيا. متابعة؟', 'Files will be deleted permanently. Continue?'));
       if (!ok) return;
     }
     for (final p in sel.toList()) {
@@ -1001,43 +1275,71 @@ class _CleanPageState extends State<CleanPage> {
     setState(() {
       large.removeWhere(sel.contains);
       apks.removeWhere(sel.contains);
+      final d = dups;
+      if (d != null) {
+        for (final g in d) {
+          g.removeWhere(sel.contains);
+        }
+        d.removeWhere((g) => g.length < 2);
+      }
       sel.clear();
     });
   }
 
-  Widget _section(String title, List<String> list) {
+  Widget _tile(String p) {
     final cs = Theme.of(context).colorScheme;
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Padding(
+    return CheckboxListTile(
+      value: sel.contains(p),
+      onChanged: (v) => setState(() => v == true ? sel.add(p) : sel.remove(p)),
+      title: Text(baseName(p), maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(fmtSize(context, widget.sizes[p] ?? 0),
+          style: TextStyle(color: cs.onSurfaceVariant)),
+    );
+  }
+
+  Widget _head(String title) => Padding(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
         child: Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-      ),
-      if (list.isEmpty)
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: Text(tr(context, 'لا يوجد شيء للتنظيف', 'Nothing to clean'),
-              style: TextStyle(color: cs.onSurfaceVariant)),
-        ),
-      for (final p in list)
-        CheckboxListTile(
-          value: sel.contains(p),
-          onChanged: (v) => setState(() => v == true ? sel.add(p) : sel.remove(p)),
-          title: Text(baseName(p), maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text(fmtSize(context, widget.sizes[p] ?? 0),
-              style: TextStyle(color: cs.onSurfaceVariant)),
-        ),
-    ]);
+      );
+
+  Widget _empty() {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Text(tr(context, 'لا يوجد شيء للتنظيف', 'Nothing to clean'),
+          style: TextStyle(color: cs.onSurfaceVariant)),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final d = dups;
     return Scaffold(
       appBar: AppBar(
           title: Text(tr(context, 'تنظيف الهاتف', 'Clean phone')),
           backgroundColor: Colors.transparent),
       body: ListView(children: [
-        _section(tr(context, 'ملفات كبيرة (+50 ميجابايت)', 'Large files (50 MB+)'), large),
-        _section(tr(context, 'ملفات التثبيت APK', 'Installer files (APK)'), apks),
+        _head(tr(context, 'ملفات كبيرة (+50 ميجابايت)', 'Large files (50 MB+)')),
+        if (large.isEmpty) _empty(),
+        for (final p in large) _tile(p),
+        _head(tr(context, 'ملفات التثبيت APK', 'Installer files (APK)')),
+        if (apks.isEmpty) _empty(),
+        for (final p in apks) _tile(p),
+        _head(tr(context, 'ملفات مكررة', 'Duplicate files')),
+        if (d == null)
+          const Padding(padding: EdgeInsets.all(16), child: LinearProgressIndicator())
+        else if (d.isEmpty)
+          _empty()
+        else
+          for (final g in d) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Text('${g.length} ${tr(context, 'نسخة مكررة', 'copies')}',
+                  style: TextStyle(color: cs.primary, fontSize: 12)),
+            ),
+            for (final p in g) _tile(p),
+          ],
         const SizedBox(height: 80),
       ]),
       bottomNavigationBar: sel.isEmpty
@@ -1065,90 +1367,160 @@ class SettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return ListenableBuilder(
-      listenable: Listenable.merge([appLang, appTheme, trashEnabled]),
-      builder: (context, _) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(tr(context, 'الإعدادات', 'Settings'),
-              style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 24),
-          Text(tr(context, 'اللغة', 'Language'),
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 8),
-          SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'ar', label: Text('العربية')),
-              ButtonSegment(value: 'en', label: Text('English')),
-            ],
-            selected: {appLang.value},
-            onSelectionChanged: (s) {
-              appLang.value = s.first;
-              saveSettings();
-            },
-          ),
-          const SizedBox(height: 24),
-          Text(tr(context, 'المظهر', 'Appearance'),
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 8),
-          SegmentedButton<ThemeMode>(
-            segments: [
-              ButtonSegment(
-                  value: ThemeMode.light,
-                  icon: const Icon(Icons.light_mode_outlined),
-                  label: Text(tr(context, 'فاتح', 'Light'))),
-              ButtonSegment(
-                  value: ThemeMode.dark,
-                  icon: const Icon(Icons.dark_mode_outlined),
-                  label: Text(tr(context, 'ليلي', 'Dark'))),
-              ButtonSegment(
-                  value: ThemeMode.system,
-                  icon: const Icon(Icons.phone_android),
-                  label: Text(tr(context, 'النظام', 'System'))),
-            ],
-            selected: {appTheme.value},
-            onSelectionChanged: (s) {
-              appTheme.value = s.first;
-              saveSettings();
-            },
-          ),
-          const SizedBox(height: 16),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(tr(context, 'سلة المحذوفات', 'Recycle bin'),
+      listenable: Listenable.merge([appLang, appTheme, trashEnabled, showHidden]),
+      builder: (context, _) => Column(children: [
+        Expanded(
+          child: ListView(padding: const EdgeInsets.all(20), children: [
+            Text(tr(context, 'الإعدادات', 'Settings'),
+                style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 24),
+            Text(tr(context, 'اللغة', 'Language'),
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-            subtitle: Text(
-                trashEnabled.value
-                    ? tr(context, 'الملفات المحذوفة تبقى 30 يوما', 'Deleted files are kept for 30 days')
-                    : tr(context, 'الحذف نهائي ومباشر', 'Files are deleted permanently'),
-                style: TextStyle(color: cs.onSurfaceVariant)),
-            value: trashEnabled.value,
-            onChanged: (v) {
-              trashEnabled.value = v;
-              saveSettings();
-            },
-          ),
-          const Spacer(),
-          Center(
-            child: Column(children: [
-              Text(
-                tr(context, 'صنع بواسطة Aqil mohammadi', 'Made by Aqil mohammadi'),
-                style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                tr(context, 'الإصدار $appVersion', 'Version $appVersion'),
-                style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
-              ),
-            ]),
-          ),
-          const SizedBox(height: 8),
-        ]),
-      ),
+            const SizedBox(height: 8),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'ar', label: Text('العربية')),
+                ButtonSegment(value: 'en', label: Text('English')),
+                ButtonSegment(value: 'fa', label: Text('فارسی')),
+              ],
+              selected: {appLang.value},
+              onSelectionChanged: (s) {
+                appLang.value = s.first;
+                saveSettings();
+              },
+            ),
+            const SizedBox(height: 24),
+            Text(tr(context, 'المظهر', 'Appearance'),
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            SegmentedButton<ThemeMode>(
+              segments: [
+                ButtonSegment(
+                    value: ThemeMode.light,
+                    icon: const Icon(Icons.light_mode_outlined),
+                    label: Text(tr(context, 'فاتح', 'Light'))),
+                ButtonSegment(
+                    value: ThemeMode.dark,
+                    icon: const Icon(Icons.dark_mode_outlined),
+                    label: Text(tr(context, 'ليلي', 'Dark'))),
+                ButtonSegment(
+                    value: ThemeMode.system,
+                    icon: const Icon(Icons.phone_android),
+                    label: Text(tr(context, 'النظام', 'System'))),
+              ],
+              selected: {appTheme.value},
+              onSelectionChanged: (s) {
+                appTheme.value = s.first;
+                saveSettings();
+              },
+            ),
+            const SizedBox(height: 16),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(tr(context, 'سلة المحذوفات', 'Recycle bin'),
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              subtitle: Text(
+                  trashEnabled.value
+                      ? tr(context, 'الملفات المحذوفة تبقى 30 يوما', 'Deleted files are kept for 30 days')
+                      : tr(context, 'الحذف نهائي ومباشر', 'Files are deleted permanently'),
+                  style: TextStyle(color: cs.onSurfaceVariant)),
+              value: trashEnabled.value,
+              onChanged: (v) {
+                trashEnabled.value = v;
+                saveSettings();
+              },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(tr(context, 'إظهار الملفات المخفية', 'Show hidden files'),
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              value: showHidden.value,
+              onChanged: (v) {
+                showHidden.value = v;
+                saveSettings();
+              },
+            ),
+            const ShizukuTile(),
+          ]),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12, top: 4),
+          child: Column(children: [
+            Text(
+              tr(context, 'صنع بواسطة Aqil mohammadi', 'Made by Aqil mohammadi'),
+              style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '${tr(context, 'الإصدار', 'Version')} $appVersion',
+              style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
+            ),
+          ]),
+        ),
+      ]),
     );
   }
 }
 
 // ---------- التصفح ----------
+enum SortBy { name, date, size, type }
+
+bool isRestricted(String p) {
+  const a = '$rootPath/Android/data';
+  const b = '$rootPath/Android/obb';
+  return p == a || p == b || p.startsWith('$a/') || p.startsWith('$b/');
+}
+
+Future<int> shizukuStatus() async {
+  try {
+    return (await _nativeCh.invokeMethod<int>('shizukuStatus')) ?? 0;
+  } catch (_) {
+    return 0;
+  }
+}
+
+/// يفتح مجلدات Android/data و Android/obb عبر Shizuku، أو يشرح كيف يُفعّل.
+Future<void> openRestricted(BuildContext context, String path) async {
+  final st = await shizukuStatus();
+  if (!context.mounted) return;
+  if (st == 2) {
+    Navigator.push(context, MaterialPageRoute(builder: (_) => ShizukuBrowsePage(path: path)));
+    return;
+  }
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Shizuku'),
+      content: Text(st == 0
+          ? tr(ctx, 'خدمة Shizuku غير مشغّلة. ثبّت تطبيق Shizuku وشغّله (عبر التصحيح اللاسلكي أو ADB) ثم ارجع إلى هنا.',
+              'Shizuku is not running. Install the Shizuku app and start it (wireless debugging or ADB), then come back.')
+          : tr(ctx, 'اسمح لهذا التطبيق باستخدام Shizuku ليصل إلى مجلدات Android/data و Android/obb.',
+              'Allow this app to use Shizuku so it can reach Android/data and Android/obb.')),
+      actions: [
+        TextButton(
+          onPressed: () {
+            Navigator.pop(ctx);
+            Navigator.push(context, MaterialPageRoute(builder: (_) => BrowsePage(dir: Directory(path))));
+          },
+          child: Text(tr(ctx, 'محاولة عادية', 'Try normally')),
+        ),
+        TextButton(
+          onPressed: () => _nativeCh.invokeMethod('openShizuku'),
+          child: Text(tr(ctx, 'فتح Shizuku', 'Open Shizuku')),
+        ),
+        if (st == 1)
+          FilledButton(
+            onPressed: () {
+              _nativeCh.invokeMethod('shizukuRequest');
+              Navigator.pop(ctx);
+            },
+            child: Text(tr(ctx, 'منح الإذن', 'Grant permission')),
+          ),
+      ],
+    ),
+  );
+}
+
 class BrowsePage extends StatefulWidget {
   final Directory dir;
   final bool isRoot;
@@ -1161,6 +1533,11 @@ class BrowsePage extends StatefulWidget {
 class _BrowsePageState extends State<BrowsePage> {
   List<FileSystemEntity> items = [];
   Map<String, int> counts = {};
+  final selected = <String>{};
+  SortBy sortBy = SortBy.name;
+  bool asc = true;
+
+  bool get selecting => selected.isNotEmpty;
 
   @override
   void initState() {
@@ -1168,18 +1545,47 @@ class _BrowsePageState extends State<BrowsePage> {
     _refresh();
   }
 
+  bool _visible(FileSystemEntity e) {
+    final n = baseName(e.path);
+    if (n.startsWith('.AL_')) return false;
+    if (!showHidden.value && n.startsWith('.')) return false;
+    return true;
+  }
+
   void _refresh() {
     try {
-      final l = widget.dir.listSync().where((e) => !baseName(e.path).startsWith('.')).toList();
+      final l = widget.dir.listSync().where(_visible).toList();
+      final st = <String, FileStat>{};
+      for (final e in l) {
+        try {
+          st[e.path] = e.statSync();
+        } catch (_) {}
+      }
+      int cmp(FileSystemEntity a, FileSystemEntity b) {
+        var r = 0;
+        switch (sortBy) {
+          case SortBy.name:
+            r = baseName(a.path).toLowerCase().compareTo(baseName(b.path).toLowerCase());
+          case SortBy.date:
+            r = (st[a.path]?.modified ?? DateTime(0)).compareTo(st[b.path]?.modified ?? DateTime(0));
+          case SortBy.size:
+            r = (st[a.path]?.size ?? 0).compareTo(st[b.path]?.size ?? 0);
+          case SortBy.type:
+            r = extOf(a.path).compareTo(extOf(b.path));
+            if (r == 0) r = baseName(a.path).toLowerCase().compareTo(baseName(b.path).toLowerCase());
+        }
+        return asc ? r : -r;
+      }
+
       l.sort((a, b) {
         if ((a is Directory) != (b is Directory)) return a is Directory ? -1 : 1;
-        return baseName(a.path).toLowerCase().compareTo(baseName(b.path).toLowerCase());
+        return cmp(a, b);
       });
       final c = <String, int>{};
       for (final e in l) {
         if (e is Directory) {
           try {
-            c[e.path] = e.listSync().where((x) => !baseName(x.path).startsWith('.')).length;
+            c[e.path] = e.listSync().where(_visible).length;
           } catch (_) {
             c[e.path] = 0;
           }
@@ -1200,91 +1606,297 @@ class _BrowsePageState extends State<BrowsePage> {
   void _snack(String msg) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
 
-  Future<void> _delete(FileSystemEntity e) async {
-    if (trashEnabled.value) {
-      await moveToTrash(e);
-      if (!mounted) return;
-      _snack(tr(context, 'تم النقل إلى سلة المحذوفات', 'Moved to recycle bin'));
+  void _toggle(String p) => setState(() => selected.contains(p) ? selected.remove(p) : selected.add(p));
+
+  Future<void> _openDir(Directory d) async {
+    if (isRestricted(d.path)) {
+      await openRestricted(context, d.path);
     } else {
-      final ok = await confirmDialog(
-          context, tr(context, 'سيتم الحذف نهائيا. متابعة؟', 'This will be deleted permanently. Continue?'));
+      await Navigator.push(
+          context, MaterialPageRoute(builder: (_) => BrowsePage(dir: d)));
+    }
+    if (mounted) _refresh();
+  }
+
+  Future<void> _deleteSelected() async {
+    final list = selected.map(entityOf).toList();
+    if (!trashEnabled.value) {
+      final ok = await confirmDialog(context,
+          tr(context, 'سيتم الحذف نهائيا. متابعة؟', 'This will be deleted permanently. Continue?'));
       if (!ok) return;
-      await e.delete(recursive: true);
+    }
+    for (final e in list) {
+      try {
+        if (trashEnabled.value) {
+          await moveToTrash(e);
+        } else {
+          await e.delete(recursive: true);
+        }
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    setState(selected.clear);
+    if (trashEnabled.value) {
+      _snack(tr(context, 'تم النقل إلى سلة المحذوفات', 'Moved to recycle bin'));
     }
     _refresh();
   }
 
-  Future<void> _transfer(FileSystemEntity e, bool move) async {
+  Future<void> _transferSelected(bool move) async {
     final target = await Navigator.push<String>(
         context, MaterialPageRoute(builder: (_) => const FolderPickerPage()));
     if (target == null || !mounted) return;
-    if (move && e.parent.path == target) {
-      _snack(tr(context, 'الملف موجود في هذا المجلد أصلا', 'Already in this folder'));
-      return;
+    var failed = 0;
+    for (final p in selected.toList()) {
+      final e = entityOf(p);
+      if (move && e.parent.path == target) continue;
+      try {
+        await transfer(e, target, move: move);
+      } catch (_) {
+        failed++;
+      }
     }
-    try {
-      await transfer(e, target, move: move);
-      if (!mounted) return;
-      _snack(move ? tr(context, 'تم النقل', 'Moved') : tr(context, 'تم النسخ', 'Copied'));
-    } catch (_) {
-      if (!mounted) return;
-      _snack(tr(context, 'تعذر إكمال العملية', 'Could not complete the operation'));
-    }
+    if (!mounted) return;
+    setState(selected.clear);
+    _snack(failed > 0
+        ? tr(context, 'تعذر إكمال بعض العناصر', 'Some items could not be completed')
+        : (move ? tr(context, 'تم النقل', 'Moved') : tr(context, 'تم النسخ', 'Copied')));
     _refresh();
   }
 
-  Future<void> _menu(FileSystemEntity e) async {
-    final action = await showModalBottomSheet<String>(
+  Future<void> _zipSelected() async {
+    final list = selected.toList();
+    String base = 'Archive';
+    if (list.length == 1) {
+      base = baseName(list.first);
+      if (!FileSystemEntity.isDirectorySync(list.first)) {
+        base = base.replaceAll(RegExp(r'\.[^.]*$'), '');
+      }
+    }
+    final dest = uniqueDest(widget.dir.path, '$base.zip');
+    var ok = false;
+    try {
+      ok = (await _nativeCh.invokeMethod<bool>('zipCreate', {'paths': list, 'dest': dest})) ?? false;
+    } catch (_) {}
+    if (!mounted) return;
+    setState(selected.clear);
+    _snack(ok
+        ? '${tr(context, 'تم إنشاء', 'Created')} ${baseName(dest)}'
+        : tr(context, 'تعذر إنشاء ملف ZIP', 'Could not create the ZIP file'));
+    _refresh();
+  }
+
+  Future<void> _shareSelected() async {
+    final files = selected.where((p) => !FileSystemEntity.isDirectorySync(p)).toList();
+    if (files.isEmpty) {
+      _snack(tr(context, 'اضغط المجلدات أولا (ZIP) ثم شاركها', 'Compress folders (ZIP) first, then share'));
+      return;
+    }
+    await Share.shareXFiles(files.map((p) => XFile(p)).toList());
+  }
+
+  Future<void> _rename(FileSystemEntity e) async {
+    final c = TextEditingController(text: baseName(e.path));
+    final name = await showDialog<String>(
       context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListTile(
-              leading: const Icon(Icons.drive_file_move_outlined),
-              title: Text(tr(ctx, 'نقل إلى...', 'Move to...')),
-              onTap: () => Navigator.pop(ctx, 'move')),
-          ListTile(
-              leading: const Icon(Icons.copy_outlined),
-              title: Text(tr(ctx, 'نسخ إلى...', 'Copy to...')),
-              onTap: () => Navigator.pop(ctx, 'copy')),
-          ListTile(
-              leading: const Icon(Icons.edit_outlined),
-              title: Text(tr(ctx, 'إعادة تسمية', 'Rename')),
-              onTap: () => Navigator.pop(ctx, 'rename')),
-          ListTile(
-              leading: const Icon(Icons.delete_outline),
-              title: Text(tr(ctx, 'حذف', 'Delete')),
-              onTap: () => Navigator.pop(ctx, 'delete')),
+      builder: (ctx) => AlertDialog(
+        title: Text(tr(ctx, 'إعادة تسمية', 'Rename')),
+        content: TextField(controller: c, autofocus: true),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr(ctx, 'إلغاء', 'Cancel'))),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, c.text.trim()), child: Text(tr(ctx, 'حفظ', 'Save'))),
+        ],
+      ),
+    );
+    if (name != null && name.isNotEmpty) {
+      try {
+        await e.rename('${e.parent.path}/$name');
+      } catch (_) {
+        if (mounted) _snack(tr(context, 'تعذر إعادة التسمية', 'Could not rename'));
+      }
+      if (mounted) setState(selected.clear);
+      _refresh();
+    }
+  }
+
+  Future<void> _details(FileSystemEntity e) async {
+    final st = e.statSync();
+    final isDir = e is Directory;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(baseName(e.path), maxLines: 2, overflow: TextOverflow.ellipsis),
+        content: FutureBuilder<int>(
+          future: isDir ? dirSize(e) : Future.value(st.size),
+          builder: (c, s) => SelectableText(
+              '${tr(ctx, 'المسار', 'Path')}: ${e.path}\n'
+              '${tr(ctx, 'النوع', 'Type')}: ${isDir ? tr(ctx, 'مجلد', 'Folder') : (extOf(e.path).isEmpty ? '-' : extOf(e.path).toUpperCase())}\n'
+              '${tr(ctx, 'الحجم', 'Size')}: ${s.hasData ? fmtSize(ctx, s.data!) : '...'}\n'
+              '${tr(ctx, 'آخر تعديل', 'Modified')}: ${fmtDateTime(st.modified)}'),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr(ctx, 'إغلاق', 'Close')))],
+      ),
+    );
+  }
+
+  Future<void> _create(String kind) async {
+    if (kind == 'zip') {
+      _snack(tr(context, 'حدد الملفات بالضغط المطوّل ثم اختر ضغط (ZIP)',
+          'Long-press to select files, then choose Zip'));
+      return;
+    }
+    final defaults = {
+      'folder': tr(context, 'مجلد جديد', 'New folder'),
+      'txt': 'new.txt',
+      'yml': 'config.yml',
+      'file': 'file.txt',
+    };
+    final titles = {
+      'folder': tr(context, 'مجلد جديد', 'New folder'),
+      'txt': tr(context, 'ملف نصي جديد', 'New text file'),
+      'yml': tr(context, 'ملف YAML جديد', 'New YAML file'),
+      'file': tr(context, 'ملف جديد', 'New file'),
+    };
+    final c = TextEditingController(text: defaults[kind]);
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(titles[kind]!),
+        content: TextField(controller: c, autofocus: true),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr(ctx, 'إلغاء', 'Cancel'))),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, c.text.trim()),
+              child: Text(tr(ctx, 'إنشاء', 'Create'))),
+        ],
+      ),
+    );
+    if (name == null || name.isEmpty) return;
+    try {
+      if (kind == 'folder') {
+        await Directory(uniqueDest(widget.dir.path, name)).create();
+      } else {
+        final f = File(uniqueDest(widget.dir.path, name));
+        await f.create();
+        if (!mounted) return;
+        await Navigator.push(context, MaterialPageRoute(builder: (_) => TextEditorPage(file: f)));
+      }
+    } catch (_) {
+      if (mounted) _snack(tr(context, 'تعذر الإنشاء هنا', 'Could not create here'));
+    }
+    if (mounted) _refresh();
+  }
+
+  Future<void> _more(String a) async {
+    if (selected.isEmpty) return;
+    final first = entityOf(selected.first);
+    if (a == 'all') {
+      setState(() => selected.addAll(items.map((e) => e.path)));
+    } else if (a == 'rename') {
+      await _rename(first);
+    } else if (a == 'details') {
+      await _details(first);
+    } else if (a == 'fav') {
+      toggleFavorite(first.path);
+      setState(selected.clear);
+      _snack(tr(context, 'تم تحديث المفضلة', 'Favorites updated'));
+    }
+  }
+
+  List<Widget> _actions() {
+    if (selecting) {
+      return [
+        IconButton(
+            tooltip: tr(context, 'تحديد الكل', 'Select all'),
+            icon: const Icon(Icons.select_all),
+            onPressed: () => _more('all')),
+      ];
+    }
+    return [
+      PopupMenuButton<String>(
+        tooltip: tr(context, 'فرز', 'Sort'),
+        icon: const Icon(Icons.sort),
+        onSelected: (v) {
+          if (v == 'order') {
+            asc = !asc;
+          } else {
+            sortBy = SortBy.values.firstWhere((s) => s.name == v);
+          }
+          _refresh();
+        },
+        itemBuilder: (_) => [
+          CheckedPopupMenuItem(
+              value: 'name', checked: sortBy == SortBy.name, child: Text(tr(context, 'الاسم', 'Name'))),
+          CheckedPopupMenuItem(
+              value: 'date', checked: sortBy == SortBy.date, child: Text(tr(context, 'التاريخ', 'Date'))),
+          CheckedPopupMenuItem(
+              value: 'size', checked: sortBy == SortBy.size, child: Text(tr(context, 'الحجم', 'Size'))),
+          CheckedPopupMenuItem(
+              value: 'type', checked: sortBy == SortBy.type, child: Text(tr(context, 'النوع', 'Type'))),
+          const PopupMenuDivider(),
+          PopupMenuItem(
+              value: 'order',
+              child: Text(asc
+                  ? tr(context, 'ترتيب تنازلي', 'Descending')
+                  : tr(context, 'ترتيب تصاعدي', 'Ascending'))),
+        ],
+      ),
+      PopupMenuButton<String>(
+        tooltip: tr(context, 'إنشاء', 'Create'),
+        icon: const Icon(Icons.add),
+        onSelected: _create,
+        itemBuilder: (_) => [
+          PopupMenuItem(value: 'folder', child: Text(tr(context, 'مجلد جديد', 'New folder'))),
+          PopupMenuItem(value: 'txt', child: Text(tr(context, 'ملف نصي TXT', 'Text file (TXT)'))),
+          PopupMenuItem(value: 'yml', child: Text(tr(context, 'ملف YAML (yml)', 'YAML file (yml)'))),
+          PopupMenuItem(value: 'file', child: Text(tr(context, 'ملف بصيغة أخرى', 'File (any extension)'))),
+          PopupMenuItem(value: 'zip', child: Text(tr(context, 'ملف ZIP', 'ZIP file'))),
+        ],
+      ),
+    ];
+  }
+
+  Widget _bar() {
+    final cs = Theme.of(context).colorScheme;
+    final single = selected.length == 1;
+    Widget act(IconData i, String label, VoidCallback f) => Expanded(
+          child: InkWell(
+            onTap: f,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(i),
+                const SizedBox(height: 2),
+                Text(label, style: const TextStyle(fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
+              ]),
+            ),
+          ),
+        );
+    return Material(
+      elevation: 8,
+      color: cs.surfaceContainer,
+      child: SafeArea(
+        top: false,
+        child: Row(children: [
+          act(Icons.drive_file_move_outlined, tr(context, 'نقل', 'Move'), () => _transferSelected(true)),
+          act(Icons.copy_outlined, tr(context, 'نسخ', 'Copy'), () => _transferSelected(false)),
+          act(Icons.folder_zip_outlined, tr(context, 'ضغط', 'Zip'), _zipSelected),
+          act(Icons.share_outlined, tr(context, 'مشاركة', 'Share'), _shareSelected),
+          act(Icons.delete_outline, tr(context, 'حذف', 'Delete'), _deleteSelected),
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert),
+            onSelected: _more,
+            itemBuilder: (_) => [
+              PopupMenuItem(value: 'all', child: Text(tr(context, 'تحديد الكل', 'Select all'))),
+              if (single) PopupMenuItem(value: 'rename', child: Text(tr(context, 'إعادة تسمية', 'Rename'))),
+              if (single) PopupMenuItem(value: 'details', child: Text(tr(context, 'التفاصيل', 'Details'))),
+              if (single) PopupMenuItem(value: 'fav', child: Text(tr(context, 'المفضلة', 'Favorite'))),
+            ],
+          ),
         ]),
       ),
     );
-    if (!mounted) return;
-    if (action == 'delete') {
-      await _delete(e);
-    } else if (action == 'move') {
-      await _transfer(e, true);
-    } else if (action == 'copy') {
-      await _transfer(e, false);
-    } else if (action == 'rename') {
-      final c = TextEditingController(text: baseName(e.path));
-      final name = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(tr(ctx, 'إعادة تسمية', 'Rename')),
-          content: TextField(controller: c, autofocus: true),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx), child: Text(tr(ctx, 'إلغاء', 'Cancel'))),
-            FilledButton(
-                onPressed: () => Navigator.pop(ctx, c.text.trim()),
-                child: Text(tr(ctx, 'حفظ', 'Save'))),
-          ],
-        ),
-      );
-      if (name != null && name.isNotEmpty) {
-        await e.rename('${widget.dir.path}/$name');
-        _refresh();
-      }
-    }
   }
 
   @override
@@ -1309,50 +1921,102 @@ class _BrowsePageState extends State<BrowsePage> {
                 );
               }
               final e = items[i - 1];
-              if (e is File) return FileTile(e, onLongPress: () => _menu(e));
+              final isSel = selected.contains(e.path);
+              void onLong() => selecting ? _toggle(e.path) : setState(() => selected.add(e.path));
+              if (e is File) {
+                return FileTile(e,
+                    selected: isSel,
+                    selectMode: selecting,
+                    onTap: selecting ? () => _toggle(e.path) : null,
+                    onLongPress: onLong);
+              }
               final st = specialFolders[baseName(e.path).toLowerCase()];
+              final lead = CircleAvatar(
+                  backgroundColor: st != null ? st.color.withAlpha(45) : const Color(0xFFFEF3C7),
+                  foregroundColor: st?.color ?? const Color(0xFFB45309),
+                  child: Icon(st?.icon ?? Icons.folder_outlined));
               return Card(
                 elevation: 0,
+                color: isSel ? cs.primaryContainer : null,
                 margin: const EdgeInsets.symmetric(vertical: 4),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 child: Directionality(
                   textDirection: TextDirection.ltr,
                   child: ListTile(
-                    leading: CircleAvatar(
-                        backgroundColor:
-                            st != null ? st.color.withAlpha(45) : const Color(0xFFFEF3C7),
-                        foregroundColor: st?.color ?? const Color(0xFFB45309),
-                        child: Icon(st?.icon ?? Icons.folder_outlined)),
+                    leading: selecting
+                        ? Row(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(isSel ? Icons.check_circle : Icons.radio_button_unchecked,
+                                color: isSel ? cs.primary : cs.onSurfaceVariant),
+                            const SizedBox(width: 8),
+                            lead,
+                          ])
+                        : lead,
                     title: Text(baseName(e.path), maxLines: 1, overflow: TextOverflow.ellipsis),
                     subtitle: Text(fmtDateTime(e.statSync().modified),
                         style: TextStyle(color: cs.onSurfaceVariant)),
                     trailing: Text('${counts[e.path] ?? 0} ${tr(context, 'عنصر', 'items')}',
                         style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13)),
-                    onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => BrowsePage(dir: Directory(e.path)))),
-                    onLongPress: () => _menu(e),
+                    onTap: selecting ? () => _toggle(e.path) : () => _openDir(Directory(e.path)),
+                    onLongPress: onLong,
                   ),
                 ),
               );
             },
           );
+    Widget content;
     if (widget.isRoot) {
-      return Column(children: [
+      content = Column(children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
-          child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: Text(title,
-                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
+          padding: const EdgeInsets.fromLTRB(20, 12, 8, 0),
+          child: Row(children: [
+            if (selecting)
+              IconButton(icon: const Icon(Icons.close), onPressed: () => setState(selected.clear)),
+            Expanded(
+              child: Text(selecting ? '${selected.length}' : title,
+                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+            ),
+            ..._actions(),
+          ]),
         ),
         Expanded(child: body),
+        if (selecting) _bar(),
       ]);
+    } else {
+      content = Scaffold(
+        appBar: AppBar(
+          title: Text(selecting ? '${selected.length}' : title),
+          backgroundColor: Colors.transparent,
+          leading: selecting
+              ? IconButton(icon: const Icon(Icons.close), onPressed: () => setState(selected.clear))
+              : null,
+          actions: _actions(),
+        ),
+        body: body,
+        bottomNavigationBar: selecting ? _bar() : null,
+      );
     }
-    return Scaffold(
-        appBar: AppBar(title: Text(title), backgroundColor: Colors.transparent), body: body);
+    return PopScope(
+      canPop: !selecting,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) setState(selected.clear);
+      },
+      child: content,
+    );
   }
+}
+
+Future<int> dirSize(Directory d) async {
+  var t = 0;
+  try {
+    await for (final e in d.list(recursive: true, followLinks: false)) {
+      if (e is File) {
+        try {
+          t += e.lengthSync();
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
+  return t;
 }
 
 // ---------- اختيار مجلد (للنقل والنسخ) ----------
@@ -1478,6 +2142,14 @@ class _TextViewerPageState extends State<TextViewerPage> {
         title: Text(baseName(widget.file.path), overflow: TextOverflow.ellipsis),
         backgroundColor: Colors.transparent,
         actions: [
+          IconButton(
+              tooltip: tr(context, 'تعديل', 'Edit'),
+              icon: const Icon(Icons.edit_outlined),
+              onPressed: () async {
+                await Navigator.push(
+                    context, MaterialPageRoute(builder: (_) => TextEditorPage(file: widget.file)));
+                _load();
+              }),
           IconButton(
               icon: const Icon(Icons.text_decrease),
               onPressed: () => setState(() => fontSize = (fontSize - 2).clamp(10, 40))),
@@ -1644,3 +2316,933 @@ class _ZipPageState extends State<ZipPage> {
   }
 }
 
+// ---------- عارض الصور ----------
+class ImageViewerPage extends StatefulWidget {
+  final File file;
+  const ImageViewerPage({super.key, required this.file});
+  @override
+  State<ImageViewerPage> createState() => _ImageViewerPageState();
+}
+
+class _ImageViewerPageState extends State<ImageViewerPage> {
+  late List<File> imgs;
+  late PageController pc;
+  int cur = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    try {
+      imgs = widget.file.parent
+          .listSync()
+          .whereType<File>()
+          .where((f) => catOf(f.path) == Cat.images)
+          .toList()
+        ..sort((a, b) => baseName(a.path).toLowerCase().compareTo(baseName(b.path).toLowerCase()));
+    } catch (_) {
+      imgs = [widget.file];
+    }
+    cur = imgs.indexWhere((f) => f.path == widget.file.path);
+    if (cur < 0) {
+      imgs = [widget.file];
+      cur = 0;
+    }
+    pc = PageController(initialPage: cur);
+  }
+
+  @override
+  void dispose() {
+    pc.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: Text('${baseName(imgs[cur].path)}  (${cur + 1}/${imgs.length})',
+            style: const TextStyle(fontSize: 15), overflow: TextOverflow.ellipsis),
+      ),
+      body: PageView.builder(
+        controller: pc,
+        itemCount: imgs.length,
+        onPageChanged: (i) => setState(() => cur = i),
+        itemBuilder: (_, i) => InteractiveViewer(
+          minScale: 1,
+          maxScale: 6,
+          child: Center(
+            child: Image.file(
+              imgs[i],
+              fit: BoxFit.contain,
+              errorBuilder: (c, e, s) => Text(tr(context, 'تعذر عرض الصورة', 'Cannot display this image'),
+                  style: const TextStyle(color: Colors.white)),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------- مشغّل الفيديو والصوت ----------
+String fmtDur(Duration d) {
+  String two(int n) => n.toString().padLeft(2, '0');
+  final h = d.inHours;
+  return h > 0 ? '$h:${two(d.inMinutes % 60)}:${two(d.inSeconds % 60)}' : '${two(d.inMinutes)}:${two(d.inSeconds % 60)}';
+}
+
+class MediaPlayerPage extends StatefulWidget {
+  final File file;
+  const MediaPlayerPage({super.key, required this.file});
+  @override
+  State<MediaPlayerPage> createState() => _MediaPlayerPageState();
+}
+
+class _MediaPlayerPageState extends State<MediaPlayerPage> {
+  late final VideoPlayerController ctrl;
+  bool failed = false;
+
+  bool get isVideo => catOf(widget.file.path) == Cat.video;
+
+  @override
+  void initState() {
+    super.initState();
+    ctrl = VideoPlayerController.file(widget.file);
+    ctrl.addListener(() {
+      if (mounted) setState(() {});
+    });
+    ctrl.initialize().then((_) {
+      if (mounted) {
+        setState(() {});
+        ctrl.play();
+      }
+    }).catchError((_) {
+      if (mounted) setState(() => failed = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final v = ctrl.value;
+    Widget stage;
+    if (failed) {
+      stage = Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.error_outline, size: 48),
+          const SizedBox(height: 12),
+          Text(tr(context, 'تعذر تشغيل هذا الملف', 'This file cannot be played')),
+          const SizedBox(height: 12),
+          OutlinedButton(
+              onPressed: () => OpenFilex.open(widget.file.path),
+              child: Text(tr(context, 'فتح بتطبيق آخر', 'Open with another app'))),
+        ]),
+      );
+    } else if (!v.isInitialized) {
+      stage = const Center(child: CircularProgressIndicator());
+    } else if (isVideo) {
+      stage = Center(child: AspectRatio(aspectRatio: v.aspectRatio, child: VideoPlayer(ctrl)));
+    } else {
+      stage = Center(child: Icon(Icons.music_note, size: 120, color: cs.primary));
+    }
+    return Scaffold(
+      backgroundColor: isVideo ? Colors.black : null,
+      appBar: AppBar(
+        title: Text(baseName(widget.file.path), overflow: TextOverflow.ellipsis),
+        backgroundColor: isVideo ? Colors.black : Colors.transparent,
+        foregroundColor: isVideo ? Colors.white : null,
+      ),
+      body: Column(children: [
+        Expanded(child: stage),
+        if (v.isInitialized)
+          Container(
+            color: isVideo ? Colors.black : null,
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            child: SafeArea(
+              top: false,
+              child: Directionality(
+                textDirection: TextDirection.ltr,
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  VideoProgressIndicator(ctrl, allowScrubbing: true),
+                  const SizedBox(height: 8),
+                  Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                    Text(fmtDur(v.position),
+                        style: TextStyle(color: isVideo ? Colors.white : null)),
+                    Row(children: [
+                      IconButton(
+                          color: isVideo ? Colors.white : null,
+                          icon: const Icon(Icons.replay_10),
+                          onPressed: () => ctrl.seekTo(v.position - const Duration(seconds: 10))),
+                      IconButton(
+                          color: isVideo ? Colors.white : null,
+                          iconSize: 44,
+                          icon: Icon(v.isPlaying ? Icons.pause_circle_filled : Icons.play_circle_fill),
+                          onPressed: () => v.isPlaying ? ctrl.pause() : ctrl.play()),
+                      IconButton(
+                          color: isVideo ? Colors.white : null,
+                          icon: const Icon(Icons.forward_10),
+                          onPressed: () => ctrl.seekTo(v.position + const Duration(seconds: 10))),
+                    ]),
+                    Text(fmtDur(v.duration),
+                        style: TextStyle(color: isVideo ? Colors.white : null)),
+                  ]),
+                ]),
+              ),
+            ),
+          ),
+      ]),
+    );
+  }
+}
+
+// ---------- عارض PDF ----------
+final _pdfCache = <String, Uint8List>{};
+
+class PdfViewerPage extends StatefulWidget {
+  final File file;
+  const PdfViewerPage({super.key, required this.file});
+  @override
+  State<PdfViewerPage> createState() => _PdfViewerPageState();
+}
+
+class _PdfViewerPageState extends State<PdfViewerPage> {
+  int? pages;
+  bool failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final n = await _nativeCh.invokeMethod<int>('pdfInfo', {'path': widget.file.path});
+      if (!mounted) return;
+      setState(() {
+        pages = n;
+        failed = n == null || n < 0;
+      });
+    } catch (_) {
+      if (mounted) setState(() => failed = true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final n = pages;
+    Widget body;
+    if (failed) {
+      body = Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(tr(context, 'تعذر قراءة ملف PDF', 'Could not read this PDF')),
+          const SizedBox(height: 12),
+          OutlinedButton(
+              onPressed: () => OpenFilex.open(widget.file.path),
+              child: Text(tr(context, 'فتح بتطبيق آخر', 'Open with another app'))),
+        ]),
+      );
+    } else if (n == null) {
+      body = const Center(child: CircularProgressIndicator());
+    } else {
+      body = ListView.builder(
+        cacheExtent: 1500,
+        padding: const EdgeInsets.all(8),
+        itemCount: n,
+        itemBuilder: (_, i) => _PdfPage(path: widget.file.path, index: i),
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(n == null ? baseName(widget.file.path) : '${baseName(widget.file.path)} · $n',
+            overflow: TextOverflow.ellipsis),
+        backgroundColor: Colors.transparent,
+      ),
+      body: body,
+    );
+  }
+}
+
+class _PdfPage extends StatefulWidget {
+  final String path;
+  final int index;
+  const _PdfPage({required this.path, required this.index});
+  @override
+  State<_PdfPage> createState() => _PdfPageState();
+}
+
+class _PdfPageState extends State<_PdfPage> {
+  late Future<Uint8List?> f;
+
+  @override
+  void initState() {
+    super.initState();
+    f = _render();
+  }
+
+  Future<Uint8List?> _render() async {
+    final key = '${widget.path}#${widget.index}';
+    final c = _pdfCache[key];
+    if (c != null) return c;
+    try {
+      final b = await _nativeCh.invokeMethod<Uint8List>(
+          'pdfPage', {'path': widget.path, 'index': widget.index, 'width': 1080});
+      if (b != null) {
+        if (_pdfCache.length > 14) _pdfCache.remove(_pdfCache.keys.first);
+        _pdfCache[key] = b;
+      }
+      return b;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: FutureBuilder<Uint8List?>(
+          future: f,
+          builder: (c, s) {
+            final d = s.data;
+            if (d != null) return Image.memory(d, fit: BoxFit.fitWidth, gaplessPlayback: true);
+            if (s.connectionState == ConnectionState.done) {
+              return const AspectRatio(aspectRatio: 0.7, child: Center(child: Icon(Icons.broken_image_outlined)));
+            }
+            return const AspectRatio(aspectRatio: 0.7, child: Center(child: CircularProgressIndicator()));
+          },
+        ),
+      );
+}
+
+// ---------- صفحة التطبيق (APK) ----------
+class ApkPage extends StatefulWidget {
+  final File file;
+  const ApkPage({super.key, required this.file});
+  @override
+  State<ApkPage> createState() => _ApkPageState();
+}
+
+class _ApkPageState extends State<ApkPage> {
+  Map<dynamic, dynamic>? info;
+
+  @override
+  void initState() {
+    super.initState();
+    _nativeCh.invokeMethod<Map>('apkInfo', {'path': widget.file.path}).then((m) {
+      if (mounted) setState(() => info = m);
+    }).catchError((_) {});
+  }
+
+  Future<void> _install() async {
+    final st = await Permission.requestInstallPackages.request();
+    if (!mounted) return;
+    if (!st.isGranted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr(context, 'اسمح للتطبيق بتثبيت التطبيقات من الإعدادات',
+              'Allow this app to install apps in Settings'))));
+      await openAppSettings();
+      return;
+    }
+    await OpenFilex.open(widget.file.path, type: 'application/vnd.android.package-archive');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final i = info;
+    final size = widget.file.lengthSync();
+    return Scaffold(
+      appBar: AppBar(title: Text(baseName(widget.file.path)), backgroundColor: Colors.transparent),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            SizedBox(
+              width: 96,
+              height: 96,
+              child: NativeThumb(
+                  kind: 'apkIcon',
+                  path: widget.file.path,
+                  size: 96,
+                  fit: BoxFit.contain,
+                  fallback: const Icon(Icons.android, size: 80)),
+            ),
+            const SizedBox(height: 16),
+            Text(i?['label']?.toString() ?? baseName(widget.file.path),
+                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                textAlign: TextAlign.center),
+            const SizedBox(height: 4),
+            if (i != null)
+              Text('${i['pkg']}  ·  v${i['ver']}', style: TextStyle(color: cs.onSurfaceVariant)),
+            const SizedBox(height: 4),
+            Text(fmtSize(context, size), style: TextStyle(color: cs.onSurfaceVariant)),
+            const SizedBox(height: 24),
+            FilledButton.icon(
+              onPressed: _install,
+              icon: const Icon(Icons.install_mobile),
+              label: Text(tr(context, 'تثبيت التطبيق', 'Install app')),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------- صفحة تفاصيل لأي ملف آخر ----------
+class FileInfoPage extends StatelessWidget {
+  final File file;
+  const FileInfoPage({super.key, required this.file});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final st = file.statSync();
+    final e = extOf(file.path);
+    return Scaffold(
+      appBar: AppBar(title: Text(baseName(file.path)), backgroundColor: Colors.transparent),
+      body: ListView(padding: const EdgeInsets.all(20), children: [
+        const Icon(Icons.insert_drive_file_outlined, size: 72),
+        const SizedBox(height: 16),
+        Text(baseName(file.path),
+            textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 16),
+        SelectableText(
+            '${tr(context, 'المسار', 'Path')}: ${file.path}\n'
+            '${tr(context, 'النوع', 'Type')}: ${e.isEmpty ? '-' : e.toUpperCase()}\n'
+            '${tr(context, 'الحجم', 'Size')}: ${fmtSize(context, st.size)}\n'
+            '${tr(context, 'آخر تعديل', 'Modified')}: ${fmtDateTime(st.modified)}',
+            style: TextStyle(color: cs.onSurfaceVariant, height: 1.6)),
+        const SizedBox(height: 24),
+        FilledButton.icon(
+          onPressed: () => Navigator.push(
+              context, MaterialPageRoute(builder: (_) => TextViewerPage(file: file))),
+          icon: const Icon(Icons.article_outlined),
+          label: Text(tr(context, 'عرض كنص', 'View as text')),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: () => OpenFilex.open(file.path),
+          icon: const Icon(Icons.open_in_new),
+          label: Text(tr(context, 'فتح بتطبيق آخر', 'Open with another app')),
+        ),
+      ]),
+    );
+  }
+}
+
+// ---------- محرر النصوص ----------
+class TextEditorPage extends StatefulWidget {
+  final File file;
+  const TextEditorPage({super.key, required this.file});
+  @override
+  State<TextEditorPage> createState() => _TextEditorPageState();
+}
+
+class _TextEditorPageState extends State<TextEditorPage> {
+  static const limit = 3 * 1024 * 1024;
+  final ctrl = TextEditingController();
+  bool loading = true;
+  bool tooBig = false;
+  bool dirty = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    ctrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final len = await widget.file.length();
+      if (len > limit) {
+        if (mounted) setState(() => tooBig = true);
+      } else {
+        ctrl.text = utf8.decode(await widget.file.readAsBytes(), allowMalformed: true);
+      }
+    } catch (_) {}
+    if (mounted) setState(() => loading = false);
+  }
+
+  Future<void> _save() async {
+    try {
+      await widget.file.writeAsString(ctrl.text);
+      if (!mounted) return;
+      setState(() => dirty = false);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(tr(context, 'تم الحفظ', 'Saved'))));
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(tr(context, 'تعذر الحفظ', 'Could not save'))));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: !dirty,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+        final ok = await confirmDialog(
+            context, tr(context, 'تجاهل التعديلات غير المحفوظة؟', 'Discard unsaved changes?'));
+        if (ok && context.mounted) Navigator.pop(context);
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(baseName(widget.file.path), overflow: TextOverflow.ellipsis),
+          backgroundColor: Colors.transparent,
+          actions: [
+            IconButton(
+                tooltip: tr(context, 'حفظ', 'Save'),
+                icon: const Icon(Icons.save_outlined),
+                onPressed: dirty ? _save : null),
+          ],
+        ),
+        body: loading
+            ? const Center(child: CircularProgressIndicator())
+            : tooBig
+                ? Center(child: Text(tr(context, 'الملف كبير جدا للتعديل', 'File is too large to edit')))
+                : Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: TextField(
+                      controller: ctrl,
+                      maxLines: null,
+                      expands: true,
+                      textAlignVertical: TextAlignVertical.top,
+                      keyboardType: TextInputType.multiline,
+                      style: const TextStyle(fontSize: 15, fontFamily: 'monospace', height: 1.4),
+                      decoration: const InputDecoration(border: InputBorder.none),
+                      onChanged: (_) {
+                        if (!dirty) setState(() => dirty = true);
+                      },
+                    ),
+                  ),
+      ),
+    );
+  }
+}
+
+// ---------- البحث ----------
+class SearchPage extends StatefulWidget {
+  final List<File> files;
+  const SearchPage({super.key, required this.files});
+  @override
+  State<SearchPage> createState() => _SearchPageState();
+}
+
+class _SearchPageState extends State<SearchPage> {
+  List<File> results = [];
+  String q = '';
+
+  void _search(String v) {
+    final s = v.trim().toLowerCase();
+    setState(() {
+      q = s;
+      results = s.isEmpty
+          ? []
+          : widget.files.where((f) => baseName(f.path).toLowerCase().contains(s)).take(300).toList();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        title: TextField(
+          autofocus: true,
+          onChanged: _search,
+          decoration: InputDecoration(
+              border: InputBorder.none, hintText: tr(context, 'ابحث عن ملف...', 'Search files...')),
+        ),
+      ),
+      body: q.isEmpty
+          ? Center(child: Icon(Icons.search, size: 64, color: cs.onSurfaceVariant))
+          : results.isEmpty
+              ? Center(child: Text(tr(context, 'لا توجد نتائج', 'No results')))
+              : ListView.builder(
+                  padding: const EdgeInsets.all(16),
+                  itemCount: results.length,
+                  itemBuilder: (_, i) => FileTile(results[i]),
+                ),
+    );
+  }
+}
+
+// ---------- المفضلة ----------
+class FavoritesPage extends StatelessWidget {
+  const FavoritesPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+          title: Text(tr(context, 'المفضلة', 'Favorites')), backgroundColor: Colors.transparent),
+      body: ValueListenableBuilder<Set<String>>(
+        valueListenable: favorites,
+        builder: (context, set, _) {
+          final list = set.where((p) => FileSystemEntity.typeSync(p) != FileSystemEntityType.notFound).toList();
+          if (list.isEmpty) {
+            return Center(child: Text(tr(context, 'لا توجد عناصر مفضلة', 'No favorites yet')));
+          }
+          return ListView.builder(
+            padding: const EdgeInsets.all(16),
+            itemCount: list.length,
+            itemBuilder: (_, i) {
+              final p = list[i];
+              final isDir = FileSystemEntity.isDirectorySync(p);
+              return Card(
+                elevation: 0,
+                margin: const EdgeInsets.symmetric(vertical: 4),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                child: ListTile(
+                  leading: Icon(isDir ? Icons.folder_outlined : Icons.insert_drive_file_outlined),
+                  title: Text(baseName(p), maxLines: 1, overflow: TextOverflow.ellipsis),
+                  subtitle: Text(p, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  trailing: IconButton(
+                      icon: const Icon(Icons.star), onPressed: () => toggleFavorite(p)),
+                  onTap: () => isDir
+                      ? Navigator.push(
+                          context, MaterialPageRoute(builder: (_) => BrowsePage(dir: Directory(p))))
+                      : openFile(context, File(p)),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}
+
+// ---------- تحليل التخزين ----------
+class AnalyzePage extends StatelessWidget {
+  final Map<String, int> sizes;
+  const AnalyzePage({super.key, required this.sizes});
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final totals = <Cat?, int>{};
+    final lists = <Cat?, List<File>>{};
+    sizes.forEach((p, s) {
+      final c = catOf(p);
+      totals[c] = (totals[c] ?? 0) + s;
+      (lists[c] ??= []).add(File(p));
+    });
+    final all = totals.values.fold<int>(0, (a, b) => a + b);
+    final keys = totals.keys.toList()..sort((a, b) => totals[b]!.compareTo(totals[a]!));
+    return Scaffold(
+      appBar: AppBar(
+          title: Text(tr(context, 'تحليل التخزين', 'Analyze storage')),
+          backgroundColor: Colors.transparent),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        Text('${tr(context, 'إجمالي الملفات', 'Total files')}: ${fmtSize(context, all)}',
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 12),
+        for (final k in keys)
+          Builder(builder: (context) {
+            final info = k == null ? null : catInfo[k];
+            final frac = all == 0 ? 0.0 : totals[k]! / all;
+            return Card(
+              elevation: 0,
+              margin: const EdgeInsets.symmetric(vertical: 4),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              child: ListTile(
+                leading: CircleAvatar(
+                    backgroundColor: info?.bg ?? const Color(0xFFE3E6EB),
+                    foregroundColor: info?.color ?? const Color(0xFF5B6270),
+                    child: Icon(info?.icon ?? Icons.insert_drive_file_outlined)),
+                title: Text(info?.name(context) ?? tr(context, 'أخرى', 'Other')),
+                subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('${fmtSize(context, totals[k]!)} · ${(frac * 100).toStringAsFixed(1)}%',
+                      style: TextStyle(color: cs.onSurfaceVariant)),
+                  const SizedBox(height: 4),
+                  LinearProgressIndicator(value: frac, minHeight: 6, borderRadius: BorderRadius.circular(3)),
+                ]),
+                onTap: () {
+                  final l = [...lists[k]!]..sort((a, b) => (sizes[b.path] ?? 0).compareTo(sizes[a.path] ?? 0));
+                  Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => FileListPage(info?.name(context) ?? tr(context, 'أخرى', 'Other'), l)));
+                },
+              ),
+            );
+          }),
+      ]),
+    );
+  }
+}
+
+// ---------- Shizuku ----------
+Future<Map<String, dynamic>> shExec(String cmd) async {
+  try {
+    final r = await _nativeCh.invokeMethod<Map>('shizukuExec', {'cmd': cmd});
+    return {'code': r?['code'] ?? -1, 'out': (r?['out'] ?? '').toString()};
+  } catch (e) {
+    return {'code': -1, 'out': '$e'};
+  }
+}
+
+class ShEntry {
+  final String name;
+  final bool isDir;
+  final int size;
+  final DateTime mod;
+  ShEntry(this.name, this.isDir, this.size, this.mod);
+}
+
+class ShizukuTile extends StatefulWidget {
+  const ShizukuTile({super.key});
+  @override
+  State<ShizukuTile> createState() => _ShizukuTileState();
+}
+
+class _ShizukuTileState extends State<ShizukuTile> {
+  int st = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final s = await shizukuStatus();
+    if (mounted) setState(() => st = s);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final text = st == 0
+        ? tr(context, 'غير مشغّل', 'Not running')
+        : st == 1
+            ? tr(context, 'يعمل، ويحتاج إلى إذن', 'Running, permission needed')
+            : tr(context, 'متصل: يمكن فتح Android/data و obb', 'Connected: Android/data and obb available');
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: const Icon(Icons.security),
+      title: const Text('Shizuku', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+      subtitle: Text(text, style: TextStyle(color: cs.onSurfaceVariant)),
+      trailing: st == 2
+          ? IconButton(icon: const Icon(Icons.refresh), onPressed: _refresh)
+          : TextButton(
+              onPressed: () async {
+                if (st == 1) {
+                  await _nativeCh.invokeMethod('shizukuRequest');
+                } else {
+                  await _nativeCh.invokeMethod('openShizuku');
+                }
+                await Future<void>.delayed(const Duration(seconds: 2));
+                _refresh();
+              },
+              child: Text(st == 1 ? tr(context, 'منح الإذن', 'Grant') : tr(context, 'فتح', 'Open'))),
+    );
+  }
+}
+
+class ShizukuBrowsePage extends StatefulWidget {
+  final String path;
+  const ShizukuBrowsePage({super.key, required this.path});
+  @override
+  State<ShizukuBrowsePage> createState() => _ShizukuBrowsePageState();
+}
+
+class _ShizukuBrowsePageState extends State<ShizukuBrowsePage> {
+  List<ShEntry>? entries;
+  String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final r = await shExec('cd ${shq(widget.path)} && ' +
+        r'''for f in ./* ./.[!.]*; do [ -e "$f" ] && stat -c '%F|%s|%Y|%n' "$f"; done''');
+    if (!mounted) return;
+    final out = r['out'] as String;
+    final list = <ShEntry>[];
+    for (final line in out.split('\n')) {
+      final p = line.split('|');
+      if (p.length < 4) continue;
+      var name = p.sublist(3).join('|');
+      if (name.startsWith('./')) name = name.substring(2);
+      list.add(ShEntry(name, p[0].startsWith('directory'), int.tryParse(p[1]) ?? 0,
+          DateTime.fromMillisecondsSinceEpoch((int.tryParse(p[2]) ?? 0) * 1000)));
+    }
+    list.sort((a, b) {
+      if (a.isDir != b.isDir) return a.isDir ? -1 : 1;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    setState(() {
+      entries = list;
+      error = (r['code'] != 0 && list.isEmpty) ? out : null;
+    });
+  }
+
+  String _full(ShEntry e) => '${widget.path}/${e.name}';
+
+  void _snack(String m) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+
+  Future<void> _openEntry(ShEntry e) async {
+    if (e.isDir) {
+      await Navigator.push(
+          context, MaterialPageRoute(builder: (_) => ShizukuBrowsePage(path: _full(e))));
+      return;
+    }
+    final tmp = '$rootPath/.AL_tmp';
+    final r = await shExec('mkdir -p ${shq(tmp)} && cp -f ${shq(_full(e))} ${shq('$tmp/${e.name}')}');
+    if (!mounted) return;
+    if (r['code'] != 0) {
+      _snack(tr(context, 'تعذر فتح الملف', 'Could not open the file'));
+      return;
+    }
+    openFile(context, File('$tmp/${e.name}'));
+  }
+
+  Future<void> _menu(ShEntry e) async {
+    final a = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+              leading: const Icon(Icons.copy_outlined),
+              title: Text(tr(ctx, 'نسخ إلى...', 'Copy to...')),
+              onTap: () => Navigator.pop(ctx, 'copy')),
+          ListTile(
+              leading: const Icon(Icons.drive_file_move_outlined),
+              title: Text(tr(ctx, 'نقل إلى...', 'Move to...')),
+              onTap: () => Navigator.pop(ctx, 'move')),
+          ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: Text(tr(ctx, 'إعادة تسمية', 'Rename')),
+              onTap: () => Navigator.pop(ctx, 'rename')),
+          ListTile(
+              leading: const Icon(Icons.delete_outline),
+              title: Text(tr(ctx, 'حذف', 'Delete')),
+              onTap: () => Navigator.pop(ctx, 'delete')),
+        ]),
+      ),
+    );
+    if (a == null || !mounted) return;
+    Map<String, dynamic>? r;
+    if (a == 'copy' || a == 'move') {
+      final target = await Navigator.push<String>(
+          context, MaterialPageRoute(builder: (_) => const FolderPickerPage()));
+      if (target == null) return;
+      final dest = uniqueDest(target, e.name);
+      r = await shExec(a == 'copy'
+          ? 'cp -r ${shq(_full(e))} ${shq(dest)}'
+          : 'cp -r ${shq(_full(e))} ${shq(dest)} && rm -rf ${shq(_full(e))}');
+    } else if (a == 'delete') {
+      final ok = await confirmDialog(
+          context, tr(context, 'سيتم الحذف نهائيا. متابعة؟', 'This will be deleted permanently. Continue?'));
+      if (!ok) return;
+      r = await shExec('rm -rf ${shq(_full(e))}');
+    } else if (a == 'rename') {
+      final c = TextEditingController(text: e.name);
+      if (!mounted) return;
+      final name = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(tr(ctx, 'إعادة تسمية', 'Rename')),
+          content: TextField(controller: c, autofocus: true),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr(ctx, 'إلغاء', 'Cancel'))),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, c.text.trim()), child: Text(tr(ctx, 'حفظ', 'Save'))),
+          ],
+        ),
+      );
+      if (name == null || name.isEmpty) return;
+      r = await shExec('mv ${shq(_full(e))} ${shq('${widget.path}/$name')}');
+    }
+    if (!mounted) return;
+    _snack(r != null && r['code'] == 0
+        ? tr(context, 'تمت العملية', 'Done')
+        : tr(context, 'تعذر إكمال العملية', 'Could not complete the operation'));
+    _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final list = entries;
+    Widget body;
+    if (list == null) {
+      body = const Center(child: CircularProgressIndicator());
+    } else if (error != null) {
+      body = Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(error!)));
+    } else if (list.isEmpty) {
+      body = Center(child: Text(tr(context, 'المجلد فارغ', 'Folder is empty')));
+    } else {
+      body = ListView.builder(
+        padding: const EdgeInsets.all(16),
+        itemCount: list.length,
+        itemBuilder: (_, i) {
+          final e = list[i];
+          return Card(
+            elevation: 0,
+            margin: const EdgeInsets.symmetric(vertical: 4),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            child: Directionality(
+              textDirection: TextDirection.ltr,
+              child: ListTile(
+                leading: CircleAvatar(
+                    backgroundColor: e.isDir ? const Color(0xFFFEF3C7) : const Color(0xFFE3E6EB),
+                    foregroundColor: e.isDir ? const Color(0xFFB45309) : const Color(0xFF5B6270),
+                    child: Icon(e.isDir ? Icons.folder_outlined : Icons.insert_drive_file_outlined)),
+                title: Text(e.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(fmtDateTime(e.mod), style: TextStyle(color: cs.onSurfaceVariant)),
+                trailing: e.isDir
+                    ? null
+                    : Text(fmtSize(context, e.size),
+                        style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13)),
+                onTap: () => _openEntry(e),
+                onLongPress: () => _menu(e),
+              ),
+            ),
+          );
+        },
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(baseName(widget.path)),
+        backgroundColor: Colors.transparent,
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(20),
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text('Shizuku · ${widget.path}',
+                style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis),
+          ),
+        ),
+      ),
+      body: body,
+    );
+  }
+}
