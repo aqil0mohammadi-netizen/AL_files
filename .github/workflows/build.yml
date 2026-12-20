@@ -34,6 +34,7 @@ jobs:
 
           class MainActivity : FlutterActivity() {
               private val pool = Executors.newFixedThreadPool(3)
+              private val pdfPool = Executors.newSingleThreadExecutor()
 
               private fun drawableToPng(d: Drawable): ByteArray {
                   val size = 128
@@ -118,6 +119,137 @@ jobs:
                                   }
                                   runOnUiThread { result.success(count) }
                               }
+                              "pdfInfo" -> pdfPool.execute {
+                                  var n = -1
+                                  try {
+                                      val pfd = android.os.ParcelFileDescriptor.open(java.io.File(path!!), android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+                                      val r = android.graphics.pdf.PdfRenderer(pfd)
+                                      n = r.pageCount
+                                      r.close()
+                                      pfd.close()
+                                  } catch (e: Throwable) {
+                                  }
+                                  runOnUiThread { result.success(n) }
+                              }
+                              "pdfPage" -> pdfPool.execute {
+                                  var bytes: ByteArray? = null
+                                  try {
+                                      val idx = call.argument<Int>("index")!!
+                                      val w = call.argument<Int>("width")!!
+                                      val pfd = android.os.ParcelFileDescriptor.open(java.io.File(path!!), android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+                                      val r = android.graphics.pdf.PdfRenderer(pfd)
+                                      val pg = r.openPage(idx)
+                                      val h = maxOf(1, pg.height * w / pg.width)
+                                      val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                                      bmp.eraseColor(android.graphics.Color.WHITE)
+                                      pg.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                      pg.close()
+                                      r.close()
+                                      pfd.close()
+                                      val out = ByteArrayOutputStream()
+                                      bmp.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                                      bytes = out.toByteArray()
+                                  } catch (e: Throwable) {
+                                  }
+                                  runOnUiThread { result.success(bytes) }
+                              }
+                              "apkInfo" -> pool.execute {
+                                  var m: Map<String, String>? = null
+                                  try {
+                                      val p = path!!
+                                      val info = packageManager.getPackageArchiveInfo(p, 0)
+                                      val ai = info?.applicationInfo
+                                      if (info != null && ai != null) {
+                                          ai.sourceDir = p
+                                          ai.publicSourceDir = p
+                                          m = mapOf(
+                                              "label" to ai.loadLabel(packageManager).toString(),
+                                              "pkg" to info.packageName,
+                                              "ver" to (info.versionName ?: "")
+                                          )
+                                      }
+                                  } catch (e: Throwable) {
+                                  }
+                                  runOnUiThread { result.success(m) }
+                              }
+                              "zipCreate" -> pool.execute {
+                                  var ok = false
+                                  try {
+                                      val paths = call.argument<List<String>>("paths")!!
+                                      val dest = java.io.File(call.argument<String>("dest")!!)
+                                      java.util.zip.ZipOutputStream(java.io.FileOutputStream(dest)).use { zos ->
+                                          fun add(f: java.io.File, name: String) {
+                                              if (f.isDirectory) {
+                                                  zos.putNextEntry(java.util.zip.ZipEntry(name + "/"))
+                                                  zos.closeEntry()
+                                                  f.listFiles()?.forEach { add(it, name + "/" + it.name) }
+                                              } else {
+                                                  zos.putNextEntry(java.util.zip.ZipEntry(name))
+                                                  f.inputStream().use { it.copyTo(zos) }
+                                                  zos.closeEntry()
+                                              }
+                                          }
+                                          for (p in paths) {
+                                              val f = java.io.File(p)
+                                              add(f, f.name)
+                                          }
+                                      }
+                                      ok = true
+                                  } catch (e: Throwable) {
+                                  }
+                                  runOnUiThread { result.success(ok) }
+                              }
+                              "shizukuStatus" -> {
+                                  var s = 0
+                                  try {
+                                      if (rikka.shizuku.Shizuku.pingBinder()) {
+                                          s = if (rikka.shizuku.Shizuku.checkSelfPermission() == android.content.pm.PackageManager.PERMISSION_GRANTED) 2 else 1
+                                      }
+                                  } catch (e: Throwable) {
+                                  }
+                                  result.success(s)
+                              }
+                              "shizukuRequest" -> {
+                                  try {
+                                      rikka.shizuku.Shizuku.requestPermission(4321)
+                                  } catch (e: Throwable) {
+                                  }
+                                  result.success(true)
+                              }
+                              "openShizuku" -> {
+                                  var ok = false
+                                  try {
+                                      val it = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                                      if (it != null) {
+                                          startActivity(it)
+                                          ok = true
+                                      }
+                                  } catch (e: Throwable) {
+                                  }
+                                  result.success(ok)
+                              }
+                              "shizukuExec" -> pool.execute {
+                                  var code = -1
+                                  var out = ""
+                                  try {
+                                      val cmd = call.argument<String>("cmd")!!
+                                      val m = rikka.shizuku.Shizuku::class.java.getDeclaredMethod(
+                                          "newProcess",
+                                          Array<String>::class.java,
+                                          Array<String>::class.java,
+                                          String::class.java
+                                      )
+                                      m.isAccessible = true
+                                      val proc = m.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
+                                      out = proc.inputStream.bufferedReader().readText()
+                                      val err = proc.errorStream.bufferedReader().readText()
+                                      code = proc.waitFor()
+                                      if (code != 0 && out.isEmpty()) out = err
+                                  } catch (e: Throwable) {
+                                      out = e.toString()
+                                  }
+                                  runOnUiThread { result.success(mapOf("code" to code, "out" to out)) }
+                              }
                               "apkIcon" -> pool.execute {
                                   var bytes: ByteArray? = null
                                   try {
@@ -162,10 +294,39 @@ jobs:
               }
           }
           KOTLIN
-      - name: Add permissions and app name
+      - name: Patch manifest (permissions, name, Shizuku)
         run: |
-          sed -i 's#<application#<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>\n    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>\n    <application#' android/app/src/main/AndroidManifest.xml
-          sed -i 's#android:label="[^"]*"#android:label="AL files"#' android/app/src/main/AndroidManifest.xml
+          python3 - <<'PY'
+          import re
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p, encoding='utf-8').read()
+          perms = (
+              '<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>\n'
+              '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>\n'
+              '    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>\n'
+              '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>\n'
+              '    <queries><package android:name="moe.shizuku.privileged.api"/></queries>\n'
+              '    '
+          )
+          s = s.replace('<application', perms + '<application', 1)
+          s = re.sub(r'android:label="[^"]*"', 'android:label="Files"', s)
+          prov = ('<provider android:name="rikka.shizuku.ShizukuProvider" '
+                  'android:authorities="${applicationId}.shizuku" '
+                  'android:multiprocess="false" android:enabled="true" android:exported="true" '
+                  'android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>\n    ')
+          s = s.replace('</application>', prov + '</application>', 1)
+          open(p, 'w', encoding='utf-8').write(s)
+          PY
+      - name: Gradle (Shizuku library, minSdk)
+        run: |
+          if [ -f android/app/build.gradle.kts ]; then
+            F=android/app/build.gradle.kts
+            printf '\ndependencies {\n    implementation("dev.rikka.shizuku:api:13.1.5")\n    implementation("dev.rikka.shizuku:provider:13.1.5")\n}\n' >> $F
+          else
+            F=android/app/build.gradle
+            printf "\ndependencies {\n    implementation 'dev.rikka.shizuku:api:13.1.5'\n    implementation 'dev.rikka.shizuku:provider:13.1.5'\n}\n" >> $F
+          fi
+          sed -i 's/flutter\.minSdkVersion/24/' $F
       - name: App icon
         run: |
           base64 -d > icon.png <<'B64'
@@ -610,10 +771,10 @@ jobs:
           CsgdnQYZNuw9j9bhIx61xJIcpXxnFBjRWmD/Z7SvjVrAzofXvheiLDiSt4cY0vmQ+nXTk6kPthRz
           EVr+79Nb9cw9tXtCJuTW/f2EH0TgzRmlgKFOYlqBA5hS980UjGlVF6wz
           B64
+      - run: flutter pub add video_player:^2.9.5 share_plus:^10.1.4
       - run: flutter pub get
-      - run: flutter build apk --release --build-name=2.0 --build-number=$((100 + GITHUB_RUN_NUMBER))
+      - run: flutter build apk --release --build-name=2.5 --build-number=$((100 + GITHUB_RUN_NUMBER))
       - uses: actions/upload-artifact@v4
         with:
-          name: AL-files-v2.0
+          name: Files-v2.5
           path: build/app/outputs/flutter-apk/app-release.apk
-
