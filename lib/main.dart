@@ -76,6 +76,15 @@ String tr(BuildContext c, String ar, String en) {
 
 // ترجمة الفارسية: المفتاح هو النص العربي
 const faMap = <String, String>{
+  'تثبيت': 'نصب',
+  'عرض كأرشيف': 'نمایش به صورت آرشیو',
+  'لم يتم العثور على ملفات APK بداخل الحزمة': 'هیچ فایل APK در بسته پیدا نشد',
+  'اختر الملفات المراد تثبيتها. التحديد الافتراضي مناسب لجهازك.': 'فایل‌های مورد نظر برای نصب را انتخاب کنید. انتخاب پیش‌فرض مناسب دستگاه شماست.',
+  'ملفات OBB داخل الحزمة لن تُنسخ': 'فایل‌های OBB داخل بسته کپی نمی‌شوند',
+  'حدد ملفا واحدا على الأقل': 'حداقل یک فایل را انتخاب کنید',
+  'فشل التثبيت': 'نصب ناموفق بود',
+  'بدأ التثبيت، اتبع نافذة النظام': 'نصب شروع شد، پنجره سیستم را دنبال کنید',
+  'تم تثبيت التطبيق بنجاح': 'برنامه با موفقیت نصب شد',
   'التطبيقات المثبتة': 'برنامه‌های نصب‌شده',
   'فتح وحذف ونسخ احتياطي': 'باز کردن، حذف و پشتیبان‌گیری',
   'المجلد الآمن': 'پوشه امن',
@@ -256,13 +265,63 @@ Future<void> main() async {
   runApp(const MyFilesApp());
 }
 
-ThemeData _theme(Brightness b) => ThemeData(
-      useMaterial3: true,
-      brightness: b,
-      colorSchemeSeed: const Color(0xFF2563EB),
-      scaffoldBackgroundColor:
-          b == Brightness.dark ? const Color(0xFF111418) : const Color(0xFFF4F6F9),
-    );
+ThemeData _theme(Brightness b) {
+  final dark = b == Brightness.dark;
+  final base = ColorScheme.fromSeed(seedColor: const Color(0xFF1068FF), brightness: b);
+  final cs = base.copyWith(
+    primary: dark ? const Color(0xFF4DA3FF) : const Color(0xFF0B5CFF),
+    onPrimary: Colors.white,
+    primaryContainer: dark ? const Color(0xFF0A57D6) : const Color(0xFFCFE2FF),
+    onPrimaryContainer: dark ? Colors.white : const Color(0xFF06214F),
+    surface: dark ? const Color(0xFF031A4D) : const Color(0xFFEAF3FF),
+    onSurface: dark ? Colors.white : const Color(0xFF06214F),
+    onSurfaceVariant: dark ? const Color(0xFFBBD3FF) : const Color(0xFF3C5A8C),
+    surfaceContainerLow: dark ? const Color(0xFF062867) : const Color(0xFFDCEAFF),
+    surfaceContainer: dark ? const Color(0xFF072B73) : const Color(0xFFD3E4FF),
+    surfaceContainerHigh: dark ? const Color(0xFF0A3185) : const Color(0xFFC9DEFF),
+    outline: dark ? const Color(0xFF5AA0FF) : const Color(0xFF7DAEFF),
+  );
+  final txt = dark ? Colors.white : const Color(0xFF06214F);
+  return ThemeData(
+    useMaterial3: true,
+    colorScheme: cs,
+    scaffoldBackgroundColor: Colors.transparent,
+    appBarTheme: const AppBarTheme(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      surfaceTintColor: Colors.transparent,
+    ),
+    navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: dark ? const Color(0xE6031A52) : const Color(0xE6EAF3FF),
+      surfaceTintColor: Colors.transparent,
+      indicatorColor: const Color(0xFF1677FF),
+      iconTheme: WidgetStateProperty.resolveWith((s) =>
+          IconThemeData(color: s.contains(WidgetState.selected) ? Colors.white : txt)),
+      labelTextStyle: WidgetStateProperty.all(
+          TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: txt)),
+    ),
+    listTileTheme: ListTileThemeData(iconColor: txt),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: ButtonStyle(
+        backgroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected)
+            ? const Color(0xFF0E6BFF)
+            : (dark ? const Color(0x66052A78) : const Color(0x55FFFFFF))),
+        foregroundColor: WidgetStateProperty.resolveWith(
+            (s) => s.contains(WidgetState.selected) ? Colors.white : txt),
+        side: WidgetStateProperty.all(const BorderSide(color: Color(0xFF2F8CFF))),
+      ),
+    ),
+    switchTheme: SwitchThemeData(
+      thumbColor: WidgetStateProperty.resolveWith((s) =>
+          s.contains(WidgetState.selected) ? const Color(0xFF0B5CFF) : const Color(0xFF9DB7E8)),
+      trackColor: WidgetStateProperty.resolveWith((s) =>
+          s.contains(WidgetState.selected) ? const Color(0xFFD7EBFF) : const Color(0x330A2E80)),
+      trackOutlineColor: WidgetStateProperty.resolveWith((s) =>
+          s.contains(WidgetState.selected) ? const Color(0xFF63B4FF) : const Color(0xFF3C6FD0)),
+    ),
+  );
+}
 
 class MyFilesApp extends StatelessWidget {
   const MyFilesApp({super.key});
@@ -305,35 +364,36 @@ class CatInfo {
 }
 
 const catInfo = <Cat, CatInfo>{
-  Cat.images: CatInfo('الصور', 'Images', Icons.image_outlined, Color(0xFF1D4ED8),
-      Color(0xFFDBEAFE), ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'bmp']),
-  Cat.video: CatInfo('الفيديو', 'Videos', Icons.videocam_outlined, Color(0xFFB91C1C),
-      Color(0xFFFEE2E2), ['mp4', 'mkv', 'avi', 'mov', '3gp', 'webm', 'm4v']),
-  Cat.audio: CatInfo('الصوتيات', 'Audio', Icons.music_note_outlined, Color(0xFF6D28D9),
-      Color(0xFFEDE9FE), ['mp3', 'm4a', 'wav', 'aac', 'ogg', 'flac', 'opus']),
-  Cat.docs: CatInfo('المستندات', 'Documents', Icons.description_outlined, Color(0xFF047857),
-      Color(0xFFD1FAE5), ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt']),
-  Cat.downloads: CatInfo('التنزيلات', 'Downloads', Icons.download_outlined,
-      Color(0xFFB45309), Color(0xFFFEF3C7), []),
-  Cat.apps: CatInfo('التطبيقات', 'Apps', Icons.inventory_2_outlined, Color(0xFF0E7490),
-      Color(0xFFCFFAFE), ['apk']),
+  Cat.images: CatInfo('الصور', 'Images', Icons.image, Color(0xFF1565D8),
+      Color(0xFF8CCBFF), ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'bmp']),
+  Cat.video: CatInfo('الفيديو', 'Videos', Icons.videocam, Color(0xFFE0121F),
+      Color(0xFFFF7A82), ['mp4', 'mkv', 'avi', 'mov', '3gp', 'webm', 'm4v']),
+  Cat.audio: CatInfo('الصوتيات', 'Audio', Icons.music_note, Color(0xFF7B2FF2),
+      Color(0xFFBFA0FF), ['mp3', 'm4a', 'wav', 'aac', 'ogg', 'flac', 'opus']),
+  Cat.docs: CatInfo('المستندات', 'Documents', Icons.description, Color(0xFF0A6B22),
+      Color(0xFF6FDD55), ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt']),
+  Cat.downloads: CatInfo('التنزيلات', 'Downloads', Icons.download,
+      Color(0xFFE0680C), Color(0xFFFFCF33), []),
+  Cat.apps: CatInfo('التطبيقات', 'Apps', Icons.apps, Color(0xFF0A7FC4),
+      Color(0xFF7DE8F8), ['apk', 'apks', 'xapk', 'apkm']),
 };
 
 class FolderStyle {
   final IconData icon;
   final Color color;
-  const FolderStyle(this.icon, this.color);
+  final Color? bg;
+  const FolderStyle(this.icon, this.color, [this.bg]);
 }
 
 // مجلدات مهمة لها علامات خاصة (مثل My Files)
 const specialFolders = <String, FolderStyle>{
-  'android': FolderStyle(Icons.android, Color(0xFF1F9D55)),
+  'android': FolderStyle(Icons.android, Color(0xFF3DDC84), Color(0xFF0B6B3A)),
   'dcim': FolderStyle(Icons.photo_camera_outlined, Color(0xFF1D4ED8)),
   'camera': FolderStyle(Icons.photo_camera_outlined, Color(0xFF1D4ED8)),
   'pictures': FolderStyle(Icons.photo_library_outlined, Color(0xFF1D4ED8)),
   'screenshots': FolderStyle(Icons.screenshot_outlined, Color(0xFF1D4ED8)),
-  'download': FolderStyle(Icons.download_outlined, Color(0xFFB45309)),
-  'downloads': FolderStyle(Icons.download_outlined, Color(0xFFB45309)),
+  'download': FolderStyle(Icons.download_outlined, Color(0xFFF59E0B)),
+  'downloads': FolderStyle(Icons.download_outlined, Color(0xFFF59E0B)),
   'music': FolderStyle(Icons.library_music_outlined, Color(0xFF6D28D9)),
   'movies': FolderStyle(Icons.movie_outlined, Color(0xFFB91C1C)),
   'documents': FolderStyle(Icons.description_outlined, Color(0xFF047857)),
@@ -403,6 +463,8 @@ void openFile(BuildContext context, File f) {
     page = PdfViewerPage(file: f);
   } else if (e == 'docx' || e == 'xlsx' || e == 'pptx') {
     page = OfficeViewerPage(file: f);
+  } else if (e == 'apks' || e == 'xapk' || e == 'apkm') {
+    page = SplitApkPage(file: f);
   } else if (e == 'apk') {
     page = ApkPage(file: f);
   } else {
@@ -761,7 +823,7 @@ class FileTile extends StatelessWidget {
       child: Icon(info?.icon ?? Icons.insert_drive_file_outlined),
     );
     final lead = leadingFor(file, avatar);
-    return Card(
+    return GCard(
       elevation: 0,
       color: selected ? cs.primaryContainer : null,
       margin: const EdgeInsets.symmetric(vertical: 4),
@@ -833,7 +895,7 @@ class FileListPage extends StatelessWidget {
         itemBuilder: (_, i) => FileTile(files[i]),
       );
     }
-    return Scaffold(
+    return GScaffold(
         appBar: AppBar(
             title: Text('$title · ${files.length}'), backgroundColor: Colors.transparent),
         body: body);
@@ -911,7 +973,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return GScaffold(
       body: SafeArea(
         child: tab == 0
             ? _home()
@@ -942,7 +1004,7 @@ class _HomePageState extends State<HomePage> {
 
   Widget _actionCard(IconData icon, String title, String sub, VoidCallback onTap) {
     final cs = Theme.of(context).colorScheme;
-    return Card(
+    return GCard(
       elevation: 0,
       clipBehavior: Clip.antiAlias,
       margin: const EdgeInsets.only(bottom: 8),
@@ -959,7 +1021,8 @@ class _HomePageState extends State<HomePage> {
 
   Widget _externalCard(ColorScheme cs) {
     final e = ext;
-    return Card(
+    return GCard(
+      strong: true,
       elevation: 0,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
@@ -999,7 +1062,11 @@ class _HomePageState extends State<HomePage> {
       ),
       const SizedBox(height: 6),
       LinearProgressIndicator(
-          value: n[0] / n[1], minHeight: 6, borderRadius: BorderRadius.circular(3)),
+          value: n[0] / n[1],
+          minHeight: 8,
+          color: const Color(0xFF7FDCFF),
+          backgroundColor: const Color(0xFF0F6BFF),
+          borderRadius: BorderRadius.circular(4)),
     ]);
   }
 
@@ -1021,7 +1088,7 @@ class _HomePageState extends State<HomePage> {
       child: ListView(padding: const EdgeInsets.all(20), children: [
         Row(children: [
           const Expanded(
-              child: Text('Files', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold))),
+              child: Text('Files', style: TextStyle(fontSize: 34, fontWeight: FontWeight.bold))),
           IconButton(
               tooltip: tr(context, 'بحث', 'Search'),
               icon: const Icon(Icons.search),
@@ -1042,7 +1109,8 @@ class _HomePageState extends State<HomePage> {
           children: [for (final c in Cat.values) _catCell(c)],
         ),
         const SizedBox(height: 16),
-        Card(
+        GCard(
+      strong: true,
           elevation: 0,
           clipBehavior: Clip.antiAlias,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
@@ -1126,24 +1194,23 @@ class _HomePageState extends State<HomePage> {
     final cs = Theme.of(context).colorScheme;
     final info = catInfo[c]!;
     final list = _of(c);
-    return InkWell(
-      borderRadius: BorderRadius.circular(16),
-      onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute(
-              builder: (_) => FileListPage(info.name(context), list,
-                  grid: c == Cat.images || c == Cat.video))),
-      child: Ink(
-        decoration:
-            BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(16)),
+    return GCard(
+      margin: EdgeInsets.zero,
+      radius: 26,
+      glow: true,
+      child: InkWell(
+        onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+                builder: (_) => FileListPage(info.name(context), list,
+                    grid: c == Cat.images || c == Cat.video))),
         child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-          CircleAvatar(
-              backgroundColor: info.bg, foregroundColor: info.color, child: Icon(info.icon)),
-          const SizedBox(height: 6),
-          Text(info.name(context),
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+          GlossIcon(info: info, size: 56),
+          const SizedBox(height: 8),
+          Text(info.name(context), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+          const SizedBox(height: 2),
           Text('${list.length} ${tr(context, 'ملف', 'files')}',
-              style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
+              style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
         ]),
       ),
     );
@@ -1190,7 +1257,7 @@ class _TrashPageState extends State<TrashPage> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return Scaffold(
+    return GScaffold(
       appBar: AppBar(
         title: Text(tr(context, 'سلة المحذوفات', 'Recycle bin')),
         backgroundColor: Colors.transparent,
@@ -1211,7 +1278,7 @@ class _TrashPageState extends State<TrashPage> {
                   itemBuilder: (_, i) {
                     final t = items[i];
                     final left = 30 - DateTime.now().difference(t.at).inDays;
-                    return Card(
+                    return GCard(
                       elevation: 0,
                       margin: const EdgeInsets.symmetric(vertical: 4),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -1309,9 +1376,9 @@ class _CleanPageState extends State<CleanPage> {
   void initState() {
     super.initState();
     final paths = widget.sizes.keys.toList();
-    large = paths.where((p) => widget.sizes[p]! >= bigLimit && extOf(p) != 'apk').toList()
+    large = paths.where((p) => widget.sizes[p]! >= bigLimit && !const {'apk', 'apks', 'xapk', 'apkm'}.contains(extOf(p))).toList()
       ..sort((a, b) => widget.sizes[b]!.compareTo(widget.sizes[a]!));
-    apks = paths.where((p) => extOf(p) == 'apk').toList()
+    apks = paths.where((p) => const {'apk', 'apks', 'xapk', 'apkm'}.contains(extOf(p))).toList()
       ..sort((a, b) => widget.sizes[b]!.compareTo(widget.sizes[a]!));
     final limit = DateTime.now().subtract(const Duration(days: 180)).millisecondsSinceEpoch;
     final bigSet = large.toSet();
@@ -1319,7 +1386,7 @@ class _CleanPageState extends State<CleanPage> {
         .where((p) =>
             (widget.mods[p] ?? limit) < limit &&
             widget.sizes[p]! >= 5 * 1024 * 1024 &&
-            extOf(p) != 'apk' &&
+            !const {'apk', 'apks', 'xapk', 'apkm'}.contains(extOf(p)) &&
             !bigSet.contains(p))
         .toList()
       ..sort((a, b) => widget.sizes[b]!.compareTo(widget.sizes[a]!));
@@ -1392,7 +1459,7 @@ class _CleanPageState extends State<CleanPage> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final d = dups;
-    return Scaffold(
+    return GScaffold(
       appBar: AppBar(
           title: Text(tr(context, 'تنظيف الهاتف', 'Clean phone')),
           backgroundColor: Colors.transparent),
@@ -1458,6 +1525,7 @@ class SettingsPage extends StatelessWidget {
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
             SegmentedButton<String>(
+              expandedInsets: EdgeInsets.zero,
               segments: const [
                 ButtonSegment(value: 'ar', label: Text('العربية')),
                 ButtonSegment(value: 'en', label: Text('English')),
@@ -1474,6 +1542,7 @@ class SettingsPage extends StatelessWidget {
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
             SegmentedButton<ThemeMode>(
+              expandedInsets: EdgeInsets.zero,
               segments: [
                 ButtonSegment(
                     value: ThemeMode.light,
@@ -1495,7 +1564,7 @@ class SettingsPage extends StatelessWidget {
               },
             ),
             const SizedBox(height: 16),
-            SwitchListTile(
+            GSwitchTile(
               contentPadding: EdgeInsets.zero,
               title: Text(tr(context, 'سلة المحذوفات', 'Recycle bin'),
                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
@@ -1510,7 +1579,7 @@ class SettingsPage extends StatelessWidget {
                 saveSettings();
               },
             ),
-            SwitchListTile(
+            GSwitchTile(
               contentPadding: EdgeInsets.zero,
               title: Text(tr(context, 'إظهار الملفات المخفية', 'Show hidden files'),
                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
@@ -1692,7 +1761,7 @@ class _BrowsePageState extends State<BrowsePage> {
       case 'docs':
         return c == Cat.docs;
       case 'apps':
-        return extOf(e.path) == 'apk';
+        return c == Cat.apps;
     }
     return true;
   }
@@ -2165,10 +2234,10 @@ class _BrowsePageState extends State<BrowsePage> {
               }
               final st = specialFolders[baseName(e.path).toLowerCase()];
               final lead = CircleAvatar(
-                  backgroundColor: st != null ? st.color.withAlpha(45) : const Color(0xFFFEF3C7),
-                  foregroundColor: st?.color ?? const Color(0xFFB45309),
+                  backgroundColor: st != null ? (st.bg ?? st.color.withAlpha(45)) : const Color(0xFFFEF2B4),
+                  foregroundColor: st?.color ?? const Color(0xFFF59E0B),
                   child: Icon(st?.icon ?? Icons.folder_outlined));
-              return Card(
+              return GCard(
                 elevation: 0,
                 color: isSel ? cs.primaryContainer : null,
                 margin: const EdgeInsets.symmetric(vertical: 4),
@@ -2218,7 +2287,7 @@ class _BrowsePageState extends State<BrowsePage> {
         if (selecting) _bar(),
       ]);
     } else {
-      content = Scaffold(
+      content = GScaffold(
         appBar: AppBar(
           title: Text(selecting ? '${selected.length}' : title),
           backgroundColor: Colors.transparent,
@@ -2295,7 +2364,7 @@ class _FolderPickerPageState extends State<FolderPickerPage> {
   @override
   Widget build(BuildContext context) {
     final x = ext;
-    return Scaffold(
+    return GScaffold(
       appBar: AppBar(
         title: Text(isTop ? tr(context, 'اختر المجلد', 'Choose a folder') : baseName(dir.path)),
         backgroundColor: Colors.transparent,
@@ -2373,7 +2442,7 @@ class _TextViewerPageState extends State<TextViewerPage> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final l = lines;
-    return Scaffold(
+    return GScaffold(
       appBar: AppBar(
         title: Text(baseName(widget.file.path), overflow: TextOverflow.ellipsis),
         backgroundColor: Colors.transparent,
@@ -2514,7 +2583,7 @@ class _ZipPageState extends State<ZipPage> {
         },
       );
     }
-    return Scaffold(
+    return GScaffold(
       appBar: AppBar(
         title: Text(
             list == null
@@ -2594,7 +2663,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return GScaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
         backgroundColor: Colors.black,
@@ -2779,7 +2848,7 @@ class _MediaPlayerPageState extends State<MediaPlayerPage> {
       onPopInvokedWithResult: (didPop, result) {
         if (!didPop) _toggleFull();
       },
-      child: Scaffold(
+      child: GScaffold(
         backgroundColor: dark ? Colors.black : null,
         appBar: full
             ? null
@@ -2851,7 +2920,7 @@ class _PdfViewerPageState extends State<PdfViewerPage> {
         itemBuilder: (_, i) => _PdfPage(path: widget.file.path, index: i),
       );
     }
-    return Scaffold(
+    return GScaffold(
       appBar: AppBar(
         title: Text(n == null ? baseName(widget.file.path) : '${baseName(widget.file.path)} · $n',
             overflow: TextOverflow.ellipsis),
@@ -2950,7 +3019,7 @@ class _ApkPageState extends State<ApkPage> {
     final cs = Theme.of(context).colorScheme;
     final i = info;
     final size = widget.file.lengthSync();
-    return Scaffold(
+    return GScaffold(
       appBar: AppBar(title: Text(baseName(widget.file.path)), backgroundColor: Colors.transparent),
       body: Center(
         child: Padding(
@@ -2998,7 +3067,7 @@ class FileInfoPage extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final st = file.statSync();
     final e = extOf(file.path);
-    return Scaffold(
+    return GScaffold(
       appBar: AppBar(title: Text(baseName(file.path)), backgroundColor: Colors.transparent),
       body: ListView(padding: const EdgeInsets.all(20), children: [
         const Icon(Icons.insert_drive_file_outlined, size: 72),
@@ -3093,7 +3162,7 @@ class _TextEditorPageState extends State<TextEditorPage> {
             context, tr(context, 'تجاهل التعديلات غير المحفوظة؟', 'Discard unsaved changes?'));
         if (ok && context.mounted) Navigator.pop(context);
       },
-      child: Scaffold(
+      child: GScaffold(
         appBar: AppBar(
           title: Text(baseName(widget.file.path), overflow: TextOverflow.ellipsis),
           backgroundColor: Colors.transparent,
@@ -3167,7 +3236,7 @@ class _SearchPageState extends State<SearchPage> {
           'video' => c == Cat.video,
           'audio' => c == Cat.audio,
           'docs' => c == Cat.docs,
-          'apps' => extOf(f.path) == 'apk',
+          'apps' => c == Cat.apps,
           'last7' => now.difference(f.lastModifiedSync()).inDays < 7,
           _ => true,
         };
@@ -3191,7 +3260,7 @@ class _SearchPageState extends State<SearchPage> {
       'folders': tr(context, 'المجلدات', 'Folders'),
       'last7': tr(context, 'آخر 7 أيام', 'Last 7 days'),
     };
-    return Scaffold(
+    return GScaffold(
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         title: TextField(
@@ -3238,7 +3307,7 @@ class _SearchPageState extends State<SearchPage> {
                   itemBuilder: (_, i) {
                     final e = results[i];
                     if (e is File) return FileTile(e);
-                    return Card(
+                    return GCard(
                       elevation: 0,
                       margin: const EdgeInsets.symmetric(vertical: 4),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -3246,8 +3315,8 @@ class _SearchPageState extends State<SearchPage> {
                         textDirection: TextDirection.ltr,
                         child: ListTile(
                           leading: const CircleAvatar(
-                              backgroundColor: Color(0xFFFEF3C7),
-                              foregroundColor: Color(0xFFB45309),
+                              backgroundColor: Color(0xFFFEF2B4),
+                              foregroundColor: Color(0xFFF59E0B),
                               child: Icon(Icons.folder_outlined)),
                           title: Text(baseName(e.path), maxLines: 1, overflow: TextOverflow.ellipsis),
                           subtitle: Text(e.path,
@@ -3271,7 +3340,7 @@ class FavoritesPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return GScaffold(
       appBar: AppBar(
           title: Text(tr(context, 'المفضلة', 'Favorites')), backgroundColor: Colors.transparent),
       body: ValueListenableBuilder<Set<String>>(
@@ -3287,7 +3356,7 @@ class FavoritesPage extends StatelessWidget {
             itemBuilder: (_, i) {
               final p = list[i];
               final isDir = FileSystemEntity.isDirectorySync(p);
-              return Card(
+              return GCard(
                 elevation: 0,
                 margin: const EdgeInsets.symmetric(vertical: 4),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -3328,7 +3397,7 @@ class AnalyzePage extends StatelessWidget {
     });
     final all = totals.values.fold<int>(0, (a, b) => a + b);
     final keys = totals.keys.toList()..sort((a, b) => totals[b]!.compareTo(totals[a]!));
-    return Scaffold(
+    return GScaffold(
       appBar: AppBar(
           title: Text(tr(context, 'تحليل التخزين', 'Analyze storage')),
           backgroundColor: Colors.transparent),
@@ -3340,7 +3409,7 @@ class AnalyzePage extends StatelessWidget {
           Builder(builder: (context) {
             final info = k == null ? null : catInfo[k];
             final frac = all == 0 ? 0.0 : totals[k]! / all;
-            return Card(
+            return GCard(
               elevation: 0,
               margin: const EdgeInsets.symmetric(vertical: 4),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -3417,8 +3486,9 @@ class _ShizukuTileState extends State<ShizukuTile> {
         : st == 1
             ? tr(context, 'يعمل، ويحتاج إلى إذن', 'Running, permission needed')
             : tr(context, 'متصل: يمكن فتح Android/data و obb', 'Connected: Android/data and obb available');
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
+    return GCard(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      child: ListTile(
       leading: const Icon(Icons.security),
       title: const Text('Shizuku', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
       subtitle: Text(text, style: TextStyle(color: cs.onSurfaceVariant)),
@@ -3435,7 +3505,7 @@ class _ShizukuTileState extends State<ShizukuTile> {
                 _refresh();
               },
               child: Text(st == 1 ? tr(context, 'منح الإذن', 'Grant') : tr(context, 'فتح', 'Open'))),
-    );
+    ));
   }
 }
 
@@ -3503,6 +3573,7 @@ class _ShizukuBrowsePageState extends State<ShizukuBrowsePage> {
   Future<void> _menu(ShEntry e) async {
     final a = await showModalBottomSheet<String>(
       context: context,
+      backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
       builder: (ctx) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           ListTile(
@@ -3581,7 +3652,7 @@ class _ShizukuBrowsePageState extends State<ShizukuBrowsePage> {
         itemCount: list.length,
         itemBuilder: (_, i) {
           final e = list[i];
-          return Card(
+          return GCard(
             elevation: 0,
             margin: const EdgeInsets.symmetric(vertical: 4),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -3589,8 +3660,8 @@ class _ShizukuBrowsePageState extends State<ShizukuBrowsePage> {
               textDirection: TextDirection.ltr,
               child: ListTile(
                 leading: CircleAvatar(
-                    backgroundColor: e.isDir ? const Color(0xFFFEF3C7) : const Color(0xFFE3E6EB),
-                    foregroundColor: e.isDir ? const Color(0xFFB45309) : const Color(0xFF5B6270),
+                    backgroundColor: e.isDir ? const Color(0xFFFEF2B4) : const Color(0xFFE3E6EB),
+                    foregroundColor: e.isDir ? const Color(0xFFF59E0B) : const Color(0xFF5B6270),
                     child: Icon(e.isDir ? Icons.folder_outlined : Icons.insert_drive_file_outlined)),
                 title: Text(e.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                 subtitle: Text(fmtDateTime(e.mod), style: TextStyle(color: cs.onSurfaceVariant)),
@@ -3606,7 +3677,7 @@ class _ShizukuBrowsePageState extends State<ShizukuBrowsePage> {
         },
       );
     }
-    return Scaffold(
+    return GScaffold(
       appBar: AppBar(
         title: Text(baseName(widget.path)),
         backgroundColor: Colors.transparent,
@@ -3715,7 +3786,7 @@ class _AppsPageState extends State<AppsPage> {
             (showSystem || !a.sys) &&
             (q.isEmpty || a.label.toLowerCase().contains(q) || a.pkg.toLowerCase().contains(q)))
         .toList();
-    return Scaffold(
+    return GScaffold(
       appBar: AppBar(
         title: Text(
             '${tr(context, 'التطبيقات المثبتة', 'Installed apps')}${list == null ? '' : ' · ${list.length}'}'),
@@ -3748,7 +3819,7 @@ class _AppsPageState extends State<AppsPage> {
                   itemCount: list.length,
                   itemBuilder: (_, i) {
                     final a = list[i];
-                    return Card(
+                    return GCard(
                       elevation: 0,
                       margin: const EdgeInsets.symmetric(vertical: 4),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -3809,7 +3880,7 @@ class AppDetailsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return Scaffold(
+    return GScaffold(
       appBar: AppBar(title: Text(app.label), backgroundColor: Colors.transparent),
       body: ListView(padding: const EdgeInsets.all(24), children: [
         Center(
@@ -4005,7 +4076,7 @@ class _OfficeViewerPageState extends State<OfficeViewerPage> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final l = lines;
-    return Scaffold(
+    return GScaffold(
       appBar: AppBar(
         title: Text(baseName(widget.file.path), overflow: TextOverflow.ellipsis),
         backgroundColor: Colors.transparent,
@@ -4131,7 +4202,7 @@ class _SafeGatePageState extends State<SafeGatePage> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return Scaffold(
+    return GScaffold(
       appBar: AppBar(
           title: Text(tr(context, 'المجلد الآمن', 'Safe folder')), backgroundColor: Colors.transparent),
       body: loading
@@ -4177,6 +4248,435 @@ class _SafeGatePageState extends State<SafeGatePage> {
                   style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
                   textAlign: TextAlign.center),
             ]),
+    );
+  }
+}
+
+// ---------- التصميم الزجاجي الأزرق ----------
+class GlassBackground extends StatelessWidget {
+  const GlassBackground({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return RepaintBoundary(child: CustomPaint(painter: _BgPainter(dark), size: Size.infinite));
+  }
+}
+
+class _BgPainter extends CustomPainter {
+  final bool dark;
+  _BgPainter(this.dark);
+
+  @override
+  void paint(Canvas canvas, Size s) {
+    final w = s.width, h = s.height;
+    final rect = Offset.zero & s;
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: dark
+              ? const [Color(0xFF0058D2), Color(0xFF00389C), Color(0xFF001B52), Color(0xFF00122F)]
+              : const [Color(0xFFDCEBFF), Color(0xFFEAF3FF), Color(0xFFF3F8FF), Color(0xFFF7FAFF)],
+          stops: const [0, .22, .5, 1],
+        ).createShader(rect),
+    );
+    final p1 = Path()
+      ..moveTo(0, 0)
+      ..lineTo(w * .62, 0)
+      ..cubicTo(w * .46, h * .07, w * .22, h * .12, 0, h * .15)
+      ..close();
+    canvas.drawPath(
+      p1,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: dark
+              ? const [Color(0xFF00B3FF), Color(0xFF0064E0)]
+              : const [Color(0xFF9CD2FF), Color(0xFFCFE5FF)],
+        ).createShader(rect),
+    );
+    final p2 = Path()
+      ..moveTo(0, h * .15)
+      ..cubicTo(w * .22, h * .12, w * .46, h * .07, w * .62, 0)
+      ..lineTo(w * .86, 0)
+      ..cubicTo(w * .62, h * .10, w * .30, h * .19, 0, h * .24)
+      ..close();
+    canvas.drawPath(p2, Paint()..color = dark ? const Color(0x2200A6FF) : const Color(0x33FFFFFF));
+    final p3 = Path()
+      ..moveTo(w, h * .74)
+      ..cubicTo(w * .86, h * .80, w * .72, h * .85, w * .52, h * .91)
+      ..lineTo(w, h * .91)
+      ..close();
+    canvas.drawPath(
+      p3,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.bottomRight,
+          end: Alignment.topLeft,
+          colors: dark
+              ? const [Color(0xCC00A8FF), Color(0x0000A8FF)]
+              : const [Color(0x889CD2FF), Color(0x009CD2FF)],
+        ).createShader(rect),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _BgPainter old) => old.dark != dark;
+}
+
+class GScaffold extends StatelessWidget {
+  final PreferredSizeWidget? appBar;
+  final Widget? body;
+  final Widget? bottomNavigationBar;
+  final Color? backgroundColor;
+  const GScaffold({super.key, this.appBar, this.body, this.bottomNavigationBar, this.backgroundColor});
+
+  @override
+  Widget build(BuildContext context) {
+    final inner = Scaffold(
+      backgroundColor: backgroundColor ?? Colors.transparent,
+      appBar: appBar,
+      body: body,
+      bottomNavigationBar: bottomNavigationBar,
+    );
+    if (backgroundColor != null) return inner;
+    return Stack(fit: StackFit.expand, children: [const GlassBackground(), inner]);
+  }
+}
+
+class GCard extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry? margin;
+  final Color? color;
+  final ShapeBorder? shape;
+  final double? radius;
+  final bool strong;
+  final bool glow;
+  const GCard({
+    super.key,
+    required this.child,
+    this.margin,
+    this.color,
+    this.shape,
+    this.radius,
+    this.strong = false,
+    this.glow = false,
+    double? elevation,
+    Clip? clipBehavior,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    var r = radius ?? 18.0;
+    final sh = shape;
+    if (radius == null && sh is RoundedRectangleBorder) {
+      final b = sh.borderRadius;
+      if (b is BorderRadius) r = b.topLeft.x;
+    }
+    final br = BorderRadius.circular(r);
+    final List<Color> colors = dark
+        ? (glow
+            ? const [Color(0xFF0B74F5), Color(0xFF03307F), Color(0xFF012063)]
+            : strong
+                ? const [Color(0xFF0165ED), Color(0xFF022D74), Color(0xFF012A6D)]
+                : const [Color(0xFF004FC3), Color(0xFF012B6E), Color(0xFF003385)])
+        : (strong
+            ? const [Color(0xFFB9D6FF), Color(0xFFDDEAFF), Color(0xFFEAF3FF)]
+            : const [Color(0xFFCFE2FF), Color(0xFFE3EEFF), Color(0xFFEDF4FF)]);
+    return Container(
+      margin: margin ?? const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        borderRadius: br,
+        color: color,
+        gradient: color == null
+            ? LinearGradient(
+                begin: glow ? Alignment.topLeft : Alignment.centerLeft,
+                end: glow ? Alignment.bottomRight : Alignment.centerRight,
+                colors: colors)
+            : null,
+        border: Border.all(
+            color: dark ? const Color(0x663B8CFF) : const Color(0x884D8DFF), width: 1),
+      ),
+      child: ClipRRect(
+        borderRadius: br,
+        child: Material(type: MaterialType.transparency, child: child),
+      ),
+    );
+  }
+}
+
+class GSwitchTile extends StatelessWidget {
+  final Widget title;
+  final Widget? subtitle;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+  final EdgeInsetsGeometry? contentPadding;
+  const GSwitchTile({
+    super.key,
+    required this.title,
+    this.subtitle,
+    required this.value,
+    this.onChanged,
+    this.contentPadding,
+  });
+
+  @override
+  Widget build(BuildContext context) => GCard(
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        child: SwitchListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          title: title,
+          subtitle: subtitle,
+          value: value,
+          onChanged: onChanged,
+        ),
+      );
+}
+
+class GlossIcon extends StatelessWidget {
+  final CatInfo info;
+  final double size;
+  const GlossIcon({super.key, required this.info, this.size = 56});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color.lerp(info.bg, Colors.white, .65)!, info.bg],
+          ),
+          boxShadow: [BoxShadow(color: info.bg.withAlpha(90), blurRadius: 10)],
+        ),
+        child: Icon(info.icon, color: info.color, size: size * .52),
+      );
+}
+
+// ---------- تثبيت حزم APKS / XAPK / APKM ----------
+class SplitApkPage extends StatefulWidget {
+  final File file;
+  const SplitApkPage({super.key, required this.file});
+  @override
+  State<SplitApkPage> createState() => _SplitApkPageState();
+}
+
+class _SplitApkPageState extends State<SplitApkPage> {
+  List<String>? apks;
+  final sizes = <String, int>{};
+  final sel = <String>{};
+  bool hasObb = false;
+  bool busy = false;
+  bool failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  String _cfg(String n) {
+    var s = baseName(n).toLowerCase();
+    if (s.endsWith('.apk')) s = s.substring(0, s.length - 4);
+    return s.split(RegExp(r'[.\-]')).last;
+  }
+
+  Set<String> _defaults(List<String> list, List<String> abis, int dpi, String lang) {
+    const dpis = {'ldpi': 120, 'mdpi': 160, 'tvdpi': 213, 'hdpi': 240, 'xhdpi': 320, 'xxhdpi': 480, 'xxxhdpi': 640};
+    const abiNames = {'arm64_v8a', 'armeabi_v7a', 'armeabi', 'x86_64', 'x86', 'mips', 'mips64'};
+    final out = <String>{};
+    final standalone = list.where((n) {
+      final l = n.toLowerCase();
+      return l.contains('standalone') || l.contains('universal');
+    }).toSet();
+    final splits = list.where((n) => !standalone.contains(n)).toList();
+    if (splits.isEmpty) {
+      if (list.isNotEmpty) out.add(list.first);
+      return out;
+    }
+    final present = splits.map(_cfg).toSet();
+    String? abi;
+    for (final a in abis) {
+      if (present.contains(a)) {
+        abi = a;
+        break;
+      }
+    }
+    String? bestDpi;
+    var bestDiff = 1 << 30;
+    for (final d in present.where(dpis.containsKey)) {
+      final diff = (dpis[d]! - dpi).abs();
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestDpi = d;
+      }
+    }
+    final langRe = RegExp(r'^[a-z]{2,3}(_[a-z0-9]{2,4})?$');
+    for (final n in splits) {
+      final c = _cfg(n).replaceAll('-', '_');
+      bool ok;
+      if (abiNames.contains(c)) {
+        ok = c == abi;
+      } else if (dpis.containsKey(c)) {
+        ok = c == bestDpi;
+      } else if (langRe.hasMatch(c)) {
+        ok = c == lang || c.startsWith('${lang}_');
+      } else {
+        ok = true;
+      }
+      if (ok) out.add(n);
+    }
+    return out;
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await _nativeCh.invokeMethod<List<dynamic>>('zipList', {'path': widget.file.path});
+      final names = <String>[];
+      for (final e in r ?? []) {
+        final m = e as Map;
+        final n = '${m['name']}';
+        names.add(n);
+        sizes[n] = (m['size'] as num?)?.toInt() ?? 0;
+      }
+      final list = names.where((n) => n.toLowerCase().endsWith('.apk')).toList()..sort();
+      final dm = await _nativeCh.invokeMethod<Map>('deviceInfo');
+      final abis = ((dm?['abis'] as List?) ?? [])
+          .map((e) => '$e'.toLowerCase().replaceAll('-', '_'))
+          .toList();
+      final dpi = (dm?['dpi'] as num?)?.toInt() ?? 480;
+      final lang = '${dm?['lang'] ?? 'en'}'.toLowerCase();
+      sel.addAll(_defaults(list, abis, dpi, lang));
+      if (!mounted) return;
+      setState(() {
+        apks = list;
+        hasObb = names.any((n) => n.toLowerCase().endsWith('.obb'));
+      });
+    } catch (_) {
+      if (mounted) setState(() => failed = true);
+    }
+  }
+
+  void _snack(String m) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+
+  Future<void> _install() async {
+    if (sel.isEmpty) {
+      _snack(tr(context, 'حدد ملفا واحدا على الأقل', 'Select at least one file'));
+      return;
+    }
+    final st = await Permission.requestInstallPackages.request();
+    if (!mounted) return;
+    if (!st.isGranted) {
+      _snack(tr(context, 'اسمح للتطبيق بتثبيت التطبيقات من الإعدادات',
+          'Allow this app to install apps in Settings'));
+      await openAppSettings();
+      return;
+    }
+    setState(() => busy = true);
+    String? err;
+    try {
+      err = await _nativeCh
+          .invokeMethod<String>('installSplits', {'path': widget.file.path, 'entries': sel.toList()});
+    } catch (e) {
+      err = '$e';
+    }
+    if (!mounted) return;
+    setState(() => busy = false);
+    if (err != null) {
+      _snack('${tr(context, 'فشل التثبيت', 'Installation failed')}: $err');
+      return;
+    }
+    _snack(tr(context, 'بدأ التثبيت، اتبع نافذة النظام', 'Installation started, follow the system dialog'));
+    for (var i = 0; i < 120; i++) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      if (!mounted) return;
+      String? r;
+      try {
+        r = await _nativeCh.invokeMethod<String>('installResult');
+      } catch (_) {}
+      if (r != null) {
+        if (!mounted) return;
+        _snack(r == 'ok'
+            ? tr(context, 'تم تثبيت التطبيق بنجاح', 'App installed successfully')
+            : '${tr(context, 'فشل التثبيت', 'Installation failed')}: ${r.replaceFirst('fail:', '')}');
+        return;
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final list = apks;
+    Widget body;
+    if (failed) {
+      body = Center(child: Text(tr(context, 'تعذر قراءة الملف المضغوط', 'Could not read the archive')));
+    } else if (list == null) {
+      body = const Center(child: CircularProgressIndicator());
+    } else if (list.isEmpty) {
+      body = Center(
+          child: Text(tr(context, 'لم يتم العثور على ملفات APK بداخل الحزمة',
+              'No APK files found inside the bundle')));
+    } else {
+      body = ListView(padding: const EdgeInsets.all(16), children: [
+        Text(
+            tr(context, 'اختر الملفات المراد تثبيتها. التحديد الافتراضي مناسب لجهازك.',
+                'Choose the files to install. The default selection matches your device.'),
+            style: TextStyle(color: cs.onSurfaceVariant)),
+        if (hasObb)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(tr(context, 'ملفات OBB داخل الحزمة لن تُنسخ', 'OBB files in the bundle will not be copied'),
+                style: TextStyle(color: cs.error, fontSize: 12)),
+          ),
+        const SizedBox(height: 8),
+        for (final n in list)
+          GCard(
+            margin: const EdgeInsets.symmetric(vertical: 4),
+            child: Directionality(
+              textDirection: TextDirection.ltr,
+              child: CheckboxListTile(
+                value: sel.contains(n),
+                onChanged: (v) => setState(() => v == true ? sel.add(n) : sel.remove(n)),
+                title: Text(baseName(n), maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(fmtSize(context, sizes[n] ?? 0),
+                    style: TextStyle(color: cs.onSurfaceVariant)),
+              ),
+            ),
+          ),
+      ]);
+    }
+    return GScaffold(
+      appBar: AppBar(
+        title: Text(baseName(widget.file.path), overflow: TextOverflow.ellipsis),
+        backgroundColor: Colors.transparent,
+        actions: [
+          IconButton(
+              tooltip: tr(context, 'عرض كأرشيف', 'View as archive'),
+              icon: const Icon(Icons.folder_zip_outlined),
+              onPressed: () => Navigator.push(
+                  context, MaterialPageRoute(builder: (_) => ZipPage(file: widget.file)))),
+        ],
+      ),
+      body: busy ? const Center(child: CircularProgressIndicator()) : body,
+      bottomNavigationBar: (list == null || list.isEmpty || busy)
+          ? null
+          : SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: FilledButton.icon(
+                  onPressed: _install,
+                  icon: const Icon(Icons.install_mobile),
+                  label: Text('${tr(context, 'تثبيت', 'Install')} (${sel.length})'),
+                ),
+              ),
+            ),
     );
   }
 }
