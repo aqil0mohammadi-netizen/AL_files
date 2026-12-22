@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -75,6 +76,41 @@ String tr(BuildContext c, String ar, String en) {
 
 // ترجمة الفارسية: المفتاح هو النص العربي
 const faMap = <String, String>{
+  'التطبيقات المثبتة': 'برنامه‌های نصب‌شده',
+  'فتح وحذف ونسخ احتياطي': 'باز کردن، حذف و پشتیبان‌گیری',
+  'المجلد الآمن': 'پوشه امن',
+  'محمي برمز سري': 'محافظت‌شده با رمز',
+  'عرض الكل': 'نمایش همه',
+  'ملفات غير مستخدمة منذ 6 أشهر': 'فایل‌های استفاده‌نشده در 6 ماه گذشته',
+  'تم النقل إلى المجلد الآمن': 'به پوشه امن منتقل شد',
+  'تصفية': 'فیلتر',
+  'الكل': 'همه',
+  'المجلدات': 'پوشه‌ها',
+  'طريقة العرض': 'نحوه نمایش',
+  'نقل إلى المجلد الآمن': 'انتقال به پوشه امن',
+  'السرعة': 'سرعت',
+  'آخر 7 أيام': '7 روز گذشته',
+  'تطبيقات النظام': 'برنامه‌های سیستمی',
+  'ابحث عن تطبيق...': 'جستجوی برنامه...',
+  'تم الحفظ في': 'ذخیره شد در',
+  'تعذر حفظ نسخة APK': 'ذخیره نسخه APK ممکن نشد',
+  'فتح التطبيق': 'باز کردن برنامه',
+  'معلومات التطبيق': 'اطلاعات برنامه',
+  'حفظ نسخة APK': 'ذخیره نسخه APK',
+  'إلغاء التثبيت': 'حذف نصب',
+  'شريحة': 'اسلاید',
+  'ورقة': 'برگه',
+  'تعذر قراءة المستند': 'خواندن سند ممکن نشد',
+  'عرض النص فقط، بدون التنسيق والصور': 'فقط متن نمایش داده می‌شود، بدون قالب‌بندی و تصاویر',
+  'الرمز 4 أرقام على الأقل': 'رمز باید حداقل 4 رقم باشد',
+  'الرمزان غير متطابقين': 'دو رمز یکسان نیستند',
+  'الرمز غير صحيح': 'رمز اشتباه است',
+  'أنشئ رمزا سريا لحماية ملفاتك': 'برای محافظت از فایل‌هایتان یک رمز بسازید',
+  'أدخل الرمز السري': 'رمز را وارد کنید',
+  'الرمز': 'رمز',
+  'تأكيد الرمز': 'تأیید رمز',
+  'متابعة': 'ادامه',
+  'تنبيه: الحماية بالرمز فقط وليست تشفيرا، ولا يمكن استعادة الرمز إذا نسيته.': 'توجه: این فقط محافظت با رمز است و رمزگذاری نیست؛ اگر رمز را فراموش کنید بازیابی نمی‌شود.',
   '... تم عرض أول 3 ميجابايت فقط': '... فقط 3 مگابایت اول نمایش داده شد',
   'آخر تعديل': 'آخرین تغییر',
   'أخرى': 'سایر',
@@ -365,6 +401,8 @@ void openFile(BuildContext context, File f) {
     page = MediaPlayerPage(file: f);
   } else if (e == 'pdf') {
     page = PdfViewerPage(file: f);
+  } else if (e == 'docx' || e == 'xlsx' || e == 'pptx') {
+    page = OfficeViewerPage(file: f);
   } else if (e == 'apk') {
     page = ApkPage(file: f);
   } else {
@@ -812,6 +850,8 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   List<File> sorted = [];
   Map<String, int> sizes = {};
+  Map<String, int> mods = {};
+  List<String> dirs = [];
   int total = 0;
   int trashCount = 0;
   List<int>? storage;
@@ -837,23 +877,22 @@ class _HomePageState extends State<HomePage> {
       final t = Directory('$rootPath/.AL_tmp');
       if (t.existsSync()) t.deleteSync(recursive: true);
     } catch (_) {}
-    final all = ok ? await scanAll(Directory(rootPath)) : <File>[];
-    final stats = <File, FileStat>{};
-    for (final f in all) {
-      try {
-        stats[f] = f.statSync();
-      } catch (_) {}
-    }
-    final list = stats.keys.toList()
-      ..sort((a, b) => stats[b]!.modified.compareTo(stats[a]!.modified));
-    final sum = stats.values.fold<int>(0, (s, e) => s + e.size);
+    final r = ok
+        ? await Isolate.run(() => scanIndexSync(rootPath))
+        : ScanResult([], [], [], []);
+    final order = List<int>.generate(r.files.length, (i) => i)
+      ..sort((x, y) => r.mods[y].compareTo(r.mods[x]));
+    final list = [for (final i in order) File(r.files[i])];
+    final sum = r.sizes.fold<int>(0, (s, e) => s + e);
     final trashItems = ok ? await readTrash() : <TrashItem>[];
     final st = ok ? await storageInfo() : null;
     final ex = ok ? await externalStorage() : null;
     if (!mounted) return;
     setState(() {
       sorted = list;
-      sizes = {for (final e in stats.entries) e.key.path: e.value.size};
+      sizes = {for (var i = 0; i < r.files.length; i++) r.files[i]: r.sizes[i]};
+      mods = {for (var i = 0; i < r.files.length; i++) r.files[i]: r.mods[i]};
+      dirs = r.dirs;
       total = sum;
       trashCount = trashItems.length;
       storage = st;
@@ -987,7 +1026,7 @@ class _HomePageState extends State<HomePage> {
               tooltip: tr(context, 'بحث', 'Search'),
               icon: const Icon(Icons.search),
               onPressed: () => Navigator.push(
-                  context, MaterialPageRoute(builder: (_) => SearchPage(files: sorted)))),
+                  context, MaterialPageRoute(builder: (_) => SearchPage(files: sorted, dirs: dirs)))),
         ]),
         const SizedBox(height: 8),
         Text(tr(context, 'الفئات', 'Categories'),
@@ -1033,7 +1072,7 @@ class _HomePageState extends State<HomePage> {
           tr(context, 'تنظيف الهاتف', 'Clean phone'),
           tr(context, 'ملفات كبيرة وملفات تثبيت', 'Large files and installers'),
           () => Navigator.push(
-                  context, MaterialPageRoute(builder: (_) => CleanPage(sizes: sizes)))
+                  context, MaterialPageRoute(builder: (_) => CleanPage(sizes: sizes, mods: mods)))
               .then((_) => _load()),
         ),
         _actionCard(
@@ -1044,6 +1083,18 @@ class _HomePageState extends State<HomePage> {
               .then((_) => setState(() {})),
         ),
         _actionCard(
+          Icons.apps,
+          tr(context, 'التطبيقات المثبتة', 'Installed apps'),
+          tr(context, 'فتح وحذف ونسخ احتياطي', 'Open, uninstall and back up'),
+          () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AppsPage())),
+        ),
+        _actionCard(
+          Icons.lock_outline,
+          tr(context, 'المجلد الآمن', 'Safe folder'),
+          tr(context, 'محمي برمز سري', 'Protected with a PIN'),
+          () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SafeGatePage())),
+        ),
+        _actionCard(
           Icons.pie_chart_outline,
           tr(context, 'تحليل التخزين', 'Analyze storage'),
           tr(context, 'ما الذي يستهلك المساحة؟', 'What is using your space?'),
@@ -1051,8 +1102,20 @@ class _HomePageState extends State<HomePage> {
               context, MaterialPageRoute(builder: (_) => AnalyzePage(sizes: sizes))),
         ),
         const SizedBox(height: 8),
-        Text(tr(context, 'الملفات الحديثة', 'Recent files'),
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        Row(children: [
+          Expanded(
+            child: Text(tr(context, 'الملفات الحديثة', 'Recent files'),
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                    builder: (_) => FileListPage(tr(context, 'الملفات الحديثة', 'Recent files'),
+                        sorted.take(300).toList()))),
+            child: Text(tr(context, 'عرض الكل', 'View all')),
+          ),
+        ]),
         const SizedBox(height: 6),
         for (final f in sorted.take(5)) FileTile(f),
       ]),
@@ -1228,7 +1291,8 @@ Future<List<List<String>>> findDuplicates(Map<String, int> sizes) async {
 
 class CleanPage extends StatefulWidget {
   final Map<String, int> sizes;
-  const CleanPage({super.key, required this.sizes});
+  final Map<String, int> mods;
+  const CleanPage({super.key, required this.sizes, required this.mods});
   @override
   State<CleanPage> createState() => _CleanPageState();
 }
@@ -1237,6 +1301,7 @@ class _CleanPageState extends State<CleanPage> {
   static const bigLimit = 50 * 1024 * 1024;
   late List<String> large;
   late List<String> apks;
+  late List<String> unused;
   List<List<String>>? dups;
   final sel = <String>{};
 
@@ -1248,6 +1313,17 @@ class _CleanPageState extends State<CleanPage> {
       ..sort((a, b) => widget.sizes[b]!.compareTo(widget.sizes[a]!));
     apks = paths.where((p) => extOf(p) == 'apk').toList()
       ..sort((a, b) => widget.sizes[b]!.compareTo(widget.sizes[a]!));
+    final limit = DateTime.now().subtract(const Duration(days: 180)).millisecondsSinceEpoch;
+    final bigSet = large.toSet();
+    unused = paths
+        .where((p) =>
+            (widget.mods[p] ?? limit) < limit &&
+            widget.sizes[p]! >= 5 * 1024 * 1024 &&
+            extOf(p) != 'apk' &&
+            !bigSet.contains(p))
+        .toList()
+      ..sort((a, b) => widget.sizes[b]!.compareTo(widget.sizes[a]!));
+    if (unused.length > 100) unused = unused.sublist(0, 100);
     findDuplicates(widget.sizes).then((g) {
       if (mounted) setState(() => dups = g);
     });
@@ -1275,6 +1351,7 @@ class _CleanPageState extends State<CleanPage> {
     setState(() {
       large.removeWhere(sel.contains);
       apks.removeWhere(sel.contains);
+      unused.removeWhere(sel.contains);
       final d = dups;
       if (d != null) {
         for (final g in d) {
@@ -1326,6 +1403,9 @@ class _CleanPageState extends State<CleanPage> {
         _head(tr(context, 'ملفات التثبيت APK', 'Installer files (APK)')),
         if (apks.isEmpty) _empty(),
         for (final p in apks) _tile(p),
+        _head(tr(context, 'ملفات غير مستخدمة منذ 6 أشهر', 'Unused for 6 months')),
+        if (unused.isEmpty) _empty(),
+        for (final p in unused) _tile(p),
         _head(tr(context, 'ملفات مكررة', 'Duplicate files')),
         if (d == null)
           const Padding(padding: EdgeInsets.all(16), child: LinearProgressIndicator())
@@ -1536,6 +1616,9 @@ class _BrowsePageState extends State<BrowsePage> {
   final selected = <String>{};
   SortBy sortBy = SortBy.name;
   bool asc = true;
+  String filter = 'all';
+  bool gridView = false;
+  int _countGen = 0;
 
   bool get selecting => selected.isNotEmpty;
 
@@ -1554,7 +1637,7 @@ class _BrowsePageState extends State<BrowsePage> {
 
   void _refresh() {
     try {
-      final l = widget.dir.listSync().where(_visible).toList();
+      final l = widget.dir.listSync().where(_visible).where(_passFilter).toList();
       final st = <String, FileStat>{};
       for (final e in l) {
         try {
@@ -1581,26 +1664,71 @@ class _BrowsePageState extends State<BrowsePage> {
         if ((a is Directory) != (b is Directory)) return a is Directory ? -1 : 1;
         return cmp(a, b);
       });
-      final c = <String, int>{};
-      for (final e in l) {
-        if (e is Directory) {
-          try {
-            c[e.path] = e.listSync().where(_visible).length;
-          } catch (_) {
-            c[e.path] = 0;
-          }
-        }
-      }
       setState(() {
         items = l;
-        counts = c;
+        counts = {};
       });
+      _loadCounts(l);
     } catch (_) {
       setState(() {
         items = [];
         counts = {};
       });
     }
+  }
+
+  bool _passFilter(FileSystemEntity e) {
+    if (filter == 'all') return true;
+    if (filter == 'folders') return e is Directory;
+    if (e is! File) return false;
+    final c = catOf(e.path);
+    switch (filter) {
+      case 'images':
+        return c == Cat.images;
+      case 'video':
+        return c == Cat.video;
+      case 'audio':
+        return c == Cat.audio;
+      case 'docs':
+        return c == Cat.docs;
+      case 'apps':
+        return extOf(e.path) == 'apk';
+    }
+    return true;
+  }
+
+  Future<void> _loadCounts(List<FileSystemEntity> l) async {
+    final gen = ++_countGen;
+    var n = 0;
+    for (final e in l) {
+      if (e is! Directory) continue;
+      var c = 0;
+      try {
+        c = await e.list().where(_visible).length;
+      } catch (_) {}
+      if (!mounted || gen != _countGen) return;
+      counts[e.path] = c;
+      if (++n % 8 == 0) setState(() {});
+    }
+    if (mounted && gen == _countGen) setState(() {});
+  }
+
+  Future<void> _moveToSafe() async {
+    await ensureSafeDir();
+    var failed = 0;
+    for (final p in selected.toList()) {
+      try {
+        await transfer(entityOf(p), safeDir.path, move: true);
+      } catch (_) {
+        failed++;
+      }
+    }
+    if (!mounted) return;
+    setState(selected.clear);
+    _snack(failed > 0
+        ? tr(context, 'تعذر إكمال بعض العناصر', 'Some items could not be completed')
+        : tr(context, 'تم النقل إلى المجلد الآمن', 'Moved to the safe folder'));
+    _refresh();
   }
 
   void _snack(String msg) =>
@@ -1797,6 +1925,8 @@ class _BrowsePageState extends State<BrowsePage> {
       await _rename(first);
     } else if (a == 'details') {
       await _details(first);
+    } else if (a == 'safe') {
+      await _moveToSafe();
     } else if (a == 'fav') {
       toggleFavorite(first.path);
       setState(selected.clear);
@@ -1814,6 +1944,31 @@ class _BrowsePageState extends State<BrowsePage> {
       ];
     }
     return [
+      PopupMenuButton<String>(
+        tooltip: tr(context, 'تصفية', 'Filter'),
+        icon: Icon(filter == 'all' ? Icons.filter_list : Icons.filter_alt),
+        onSelected: (v) {
+          filter = v;
+          _refresh();
+        },
+        itemBuilder: (_) => [
+          for (final e in {
+            'all': tr(context, 'الكل', 'All'),
+            'folders': tr(context, 'المجلدات', 'Folders'),
+            'images': tr(context, 'الصور', 'Images'),
+            'video': tr(context, 'الفيديو', 'Videos'),
+            'audio': tr(context, 'الصوتيات', 'Audio'),
+            'docs': tr(context, 'المستندات', 'Documents'),
+            'apps': tr(context, 'التطبيقات', 'Apps'),
+          }.entries)
+            CheckedPopupMenuItem(value: e.key, checked: filter == e.key, child: Text(e.value)),
+        ],
+      ),
+      IconButton(
+        tooltip: tr(context, 'طريقة العرض', 'View'),
+        icon: Icon(gridView ? Icons.view_list : Icons.grid_view),
+        onPressed: () => setState(() => gridView = !gridView),
+      ),
       PopupMenuButton<String>(
         tooltip: tr(context, 'فرز', 'Sort'),
         icon: const Icon(Icons.sort),
@@ -1892,12 +2047,90 @@ class _BrowsePageState extends State<BrowsePage> {
               if (single) PopupMenuItem(value: 'rename', child: Text(tr(context, 'إعادة تسمية', 'Rename'))),
               if (single) PopupMenuItem(value: 'details', child: Text(tr(context, 'التفاصيل', 'Details'))),
               if (single) PopupMenuItem(value: 'fav', child: Text(tr(context, 'المفضلة', 'Favorite'))),
+              PopupMenuItem(value: 'safe', child: Text(tr(context, 'نقل إلى المجلد الآمن', 'Move to safe folder'))),
             ],
           ),
         ]),
       ),
     );
   }
+
+  Widget _gridBody(ColorScheme cs) => GridView.builder(
+        padding: const EdgeInsets.all(12),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3, mainAxisSpacing: 8, crossAxisSpacing: 8, childAspectRatio: 0.78),
+        itemCount: items.length,
+        itemBuilder: (_, i) {
+          final e = items[i];
+          final isSel = selected.contains(e.path);
+          Widget visual;
+          if (e is Directory) {
+            final st = specialFolders[baseName(e.path).toLowerCase()];
+            visual = Center(
+                child: Icon(st?.icon ?? Icons.folder, size: 52, color: st?.color ?? const Color(0xFFF59E0B)));
+          } else {
+            final f = e as File;
+            final cat = catOf(f.path);
+            final info = cat == null ? null : catInfo[cat];
+            final fallback = Center(
+                child: Icon(info?.icon ?? Icons.insert_drive_file_outlined,
+                    size: 40, color: info?.color ?? cs.onSurfaceVariant));
+            if (cat == Cat.images) {
+              visual = ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: Image.file(f,
+                    fit: BoxFit.cover, cacheWidth: 300, errorBuilder: (c, er, s) => fallback),
+              );
+            } else if (cat == Cat.video) {
+              visual = NativeThumb(
+                  key: ValueKey('gv${f.path}'), kind: 'videoThumb', path: f.path, fallback: fallback);
+            } else if (extOf(f.path) == 'apk') {
+              visual = NativeThumb(
+                  key: ValueKey('ga${f.path}'),
+                  kind: 'apkIcon',
+                  path: f.path,
+                  fit: BoxFit.contain,
+                  fallback: fallback);
+            } else {
+              visual = fallback;
+            }
+          }
+          return InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: selecting
+                ? () => _toggle(e.path)
+                : () => e is Directory ? _openDir(e) : openFile(context, e as File),
+            onLongPress: () => selecting ? _toggle(e.path) : setState(() => selected.add(e.path)),
+            child: Container(
+              decoration: BoxDecoration(
+                color: isSel ? cs.primaryContainer : null,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              padding: const EdgeInsets.all(4),
+              child: Column(children: [
+                Expanded(
+                  child: Stack(fit: StackFit.expand, children: [
+                    visual,
+                    if (selecting)
+                      Positioned(
+                        top: 2,
+                        left: 2,
+                        child: Icon(isSel ? Icons.check_circle : Icons.radio_button_unchecked,
+                            color: isSel ? cs.primary : Colors.white70, size: 22),
+                      ),
+                  ]),
+                ),
+                const SizedBox(height: 4),
+                Text(baseName(e.path),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 12)),
+              ]),
+            ),
+          );
+        },
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -1906,7 +2139,7 @@ class _BrowsePageState extends State<BrowsePage> {
         (widget.isRoot ? tr(context, 'التخزين الداخلي', 'Internal storage') : baseName(widget.dir.path));
     final dirs = items.whereType<Directory>().length;
     final files = items.length - dirs;
-    final body = items.isEmpty
+    final listBody = items.isEmpty
         ? Center(child: Text(tr(context, 'المجلد فارغ', 'Folder is empty')))
         : ListView.builder(
             padding: const EdgeInsets.all(16),
@@ -1954,8 +2187,10 @@ class _BrowsePageState extends State<BrowsePage> {
                     title: Text(baseName(e.path), maxLines: 1, overflow: TextOverflow.ellipsis),
                     subtitle: Text(fmtDateTime(e.statSync().modified),
                         style: TextStyle(color: cs.onSurfaceVariant)),
-                    trailing: Text('${counts[e.path] ?? 0} ${tr(context, 'عنصر', 'items')}',
-                        style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13)),
+                    trailing: counts.containsKey(e.path)
+                        ? Text('${counts[e.path]} ${tr(context, 'عنصر', 'items')}',
+                            style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13))
+                        : null,
                     onTap: selecting ? () => _toggle(e.path) : () => _openDir(Directory(e.path)),
                     onLongPress: onLong,
                   ),
@@ -1963,6 +2198,7 @@ class _BrowsePageState extends State<BrowsePage> {
               );
             },
           );
+    final body = (gridView && items.isNotEmpty) ? _gridBody(cs) : listBody;
     Widget content;
     if (widget.isRoot) {
       content = Column(children: [
@@ -2404,6 +2640,7 @@ class MediaPlayerPage extends StatefulWidget {
 class _MediaPlayerPageState extends State<MediaPlayerPage> {
   late final VideoPlayerController ctrl;
   bool failed = false;
+  bool full = false;
 
   bool get isVideo => catOf(widget.file.path) == Cat.video;
 
@@ -2426,8 +2663,68 @@ class _MediaPlayerPageState extends State<MediaPlayerPage> {
 
   @override
   void dispose() {
+    SystemChrome.setPreferredOrientations([]);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     ctrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _toggleFull() async {
+    final next = !full;
+    if (next) {
+      await SystemChrome.setPreferredOrientations(
+          [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    } else {
+      await SystemChrome.setPreferredOrientations([]);
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    }
+    if (mounted) setState(() => full = next);
+  }
+
+  Widget _controls(bool dark) {
+    final v = ctrl.value;
+    final col = dark ? Colors.white : null;
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        VideoProgressIndicator(ctrl, allowScrubbing: true),
+        const SizedBox(height: 8),
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          Text(fmtDur(v.position), style: TextStyle(color: col)),
+          Row(children: [
+            IconButton(
+                color: col,
+                icon: const Icon(Icons.replay_10),
+                onPressed: () => ctrl.seekTo(v.position - const Duration(seconds: 10))),
+            IconButton(
+                color: col,
+                iconSize: 44,
+                icon: Icon(v.isPlaying ? Icons.pause_circle_filled : Icons.play_circle_fill),
+                onPressed: () => v.isPlaying ? ctrl.pause() : ctrl.play()),
+            IconButton(
+                color: col,
+                icon: const Icon(Icons.forward_10),
+                onPressed: () => ctrl.seekTo(v.position + const Duration(seconds: 10))),
+          ]),
+          Text(fmtDur(v.duration), style: TextStyle(color: col)),
+        ]),
+        Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+          PopupMenuButton<double>(
+            icon: Icon(Icons.speed, color: col),
+            tooltip: tr(context, 'السرعة', 'Speed'),
+            onSelected: ctrl.setPlaybackSpeed,
+            itemBuilder: (_) => [
+              for (final s in const [0.5, 1.0, 1.5, 2.0]) PopupMenuItem(value: s, child: Text('${s}x')),
+            ],
+          ),
+          if (isVideo)
+            IconButton(
+                icon: Icon(full ? Icons.fullscreen_exit : Icons.fullscreen, color: col),
+                onPressed: _toggleFull),
+        ]),
+      ]),
+    );
   }
 
   @override
@@ -2454,52 +2751,45 @@ class _MediaPlayerPageState extends State<MediaPlayerPage> {
     } else {
       stage = Center(child: Icon(Icons.music_note, size: 120, color: cs.primary));
     }
-    return Scaffold(
-      backgroundColor: isVideo ? Colors.black : null,
-      appBar: AppBar(
-        title: Text(baseName(widget.file.path), overflow: TextOverflow.ellipsis),
-        backgroundColor: isVideo ? Colors.black : Colors.transparent,
-        foregroundColor: isVideo ? Colors.white : null,
-      ),
-      body: Column(children: [
+    final dark = isVideo;
+    final Widget body;
+    if (full) {
+      body = Stack(children: [
+        stage,
+        if (v.isInitialized)
+          Positioned(
+              left: 16,
+              right: 16,
+              bottom: 8,
+              child: Container(color: Colors.black45, padding: const EdgeInsets.all(8), child: _controls(true))),
+      ]);
+    } else {
+      body = Column(children: [
         Expanded(child: stage),
         if (v.isInitialized)
           Container(
-            color: isVideo ? Colors.black : null,
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            child: SafeArea(
-              top: false,
-              child: Directionality(
-                textDirection: TextDirection.ltr,
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  VideoProgressIndicator(ctrl, allowScrubbing: true),
-                  const SizedBox(height: 8),
-                  Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                    Text(fmtDur(v.position),
-                        style: TextStyle(color: isVideo ? Colors.white : null)),
-                    Row(children: [
-                      IconButton(
-                          color: isVideo ? Colors.white : null,
-                          icon: const Icon(Icons.replay_10),
-                          onPressed: () => ctrl.seekTo(v.position - const Duration(seconds: 10))),
-                      IconButton(
-                          color: isVideo ? Colors.white : null,
-                          iconSize: 44,
-                          icon: Icon(v.isPlaying ? Icons.pause_circle_filled : Icons.play_circle_fill),
-                          onPressed: () => v.isPlaying ? ctrl.pause() : ctrl.play()),
-                      IconButton(
-                          color: isVideo ? Colors.white : null,
-                          icon: const Icon(Icons.forward_10),
-                          onPressed: () => ctrl.seekTo(v.position + const Duration(seconds: 10))),
-                    ]),
-                    Text(fmtDur(v.duration),
-                        style: TextStyle(color: isVideo ? Colors.white : null)),
-                  ]),
-                ]),
-              ),
-            ),
+            color: dark ? Colors.black : null,
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: SafeArea(top: false, child: _controls(dark)),
           ),
-      ]),
+      ]);
+    }
+    return PopScope(
+      canPop: !full,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) _toggleFull();
+      },
+      child: Scaffold(
+        backgroundColor: dark ? Colors.black : null,
+        appBar: full
+            ? null
+            : AppBar(
+                title: Text(baseName(widget.file.path), overflow: TextOverflow.ellipsis),
+                backgroundColor: dark ? Colors.black : Colors.transparent,
+                foregroundColor: dark ? Colors.white : null,
+              ),
+        body: body,
+      ),
     );
   }
 }
@@ -2841,46 +3131,135 @@ class _TextEditorPageState extends State<TextEditorPage> {
 // ---------- البحث ----------
 class SearchPage extends StatefulWidget {
   final List<File> files;
-  const SearchPage({super.key, required this.files});
+  final List<String> dirs;
+  const SearchPage({super.key, required this.files, required this.dirs});
   @override
   State<SearchPage> createState() => _SearchPageState();
 }
 
 class _SearchPageState extends State<SearchPage> {
-  List<File> results = [];
+  List<FileSystemEntity> results = [];
   String q = '';
+  String chip = 'all';
 
-  void _search(String v) {
-    final s = v.trim().toLowerCase();
-    setState(() {
-      q = s;
-      results = s.isEmpty
-          ? []
-          : widget.files.where((f) => baseName(f.path).toLowerCase().contains(s)).take(300).toList();
-    });
+  void _run() {
+    final s = q.trim().toLowerCase();
+    if (s.isEmpty) {
+      setState(() => results = []);
+      return;
+    }
+    final out = <FileSystemEntity>[];
+    if (chip == 'all' || chip == 'folders') {
+      for (final d in widget.dirs) {
+        if (baseName(d).toLowerCase().contains(s)) {
+          out.add(Directory(d));
+          if (out.length >= 100) break;
+        }
+      }
+    }
+    if (chip != 'folders') {
+      final now = DateTime.now();
+      for (final f in widget.files) {
+        if (!baseName(f.path).toLowerCase().contains(s)) continue;
+        final c = catOf(f.path);
+        final ok = switch (chip) {
+          'images' => c == Cat.images,
+          'video' => c == Cat.video,
+          'audio' => c == Cat.audio,
+          'docs' => c == Cat.docs,
+          'apps' => extOf(f.path) == 'apk',
+          'last7' => now.difference(f.lastModifiedSync()).inDays < 7,
+          _ => true,
+        };
+        if (ok) out.add(f);
+        if (out.length >= 300) break;
+      }
+    }
+    setState(() => results = out);
   }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final chips = <String, String>{
+      'all': tr(context, 'الكل', 'All'),
+      'images': tr(context, 'الصور', 'Images'),
+      'video': tr(context, 'الفيديو', 'Videos'),
+      'audio': tr(context, 'الصوتيات', 'Audio'),
+      'docs': tr(context, 'المستندات', 'Documents'),
+      'apps': tr(context, 'التطبيقات', 'Apps'),
+      'folders': tr(context, 'المجلدات', 'Folders'),
+      'last7': tr(context, 'آخر 7 أيام', 'Last 7 days'),
+    };
     return Scaffold(
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         title: TextField(
           autofocus: true,
-          onChanged: _search,
+          onChanged: (v) {
+            q = v;
+            _run();
+          },
           decoration: InputDecoration(
               border: InputBorder.none, hintText: tr(context, 'ابحث عن ملف...', 'Search files...')),
         ),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(48),
+          child: SizedBox(
+            height: 48,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              children: [
+                for (final e in chips.entries)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                    child: ChoiceChip(
+                      label: Text(e.value),
+                      selected: chip == e.key,
+                      onSelected: (_) {
+                        chip = e.key;
+                        _run();
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
       ),
-      body: q.isEmpty
+      body: q.trim().isEmpty
           ? Center(child: Icon(Icons.search, size: 64, color: cs.onSurfaceVariant))
           : results.isEmpty
               ? Center(child: Text(tr(context, 'لا توجد نتائج', 'No results')))
               : ListView.builder(
                   padding: const EdgeInsets.all(16),
                   itemCount: results.length,
-                  itemBuilder: (_, i) => FileTile(results[i]),
+                  itemBuilder: (_, i) {
+                    final e = results[i];
+                    if (e is File) return FileTile(e);
+                    return Card(
+                      elevation: 0,
+                      margin: const EdgeInsets.symmetric(vertical: 4),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      child: Directionality(
+                        textDirection: TextDirection.ltr,
+                        child: ListTile(
+                          leading: const CircleAvatar(
+                              backgroundColor: Color(0xFFFEF3C7),
+                              foregroundColor: Color(0xFFB45309),
+                              child: Icon(Icons.folder_outlined)),
+                          title: Text(baseName(e.path), maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: Text(e.path,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
+                          onTap: () => Navigator.push(
+                              context, MaterialPageRoute(builder: (_) => BrowsePage(dir: Directory(e.path)))),
+                        ),
+                      ),
+                    );
+                  },
                 ),
     );
   }
@@ -3243,6 +3622,561 @@ class _ShizukuBrowsePageState extends State<ShizukuBrowsePage> {
         ),
       ),
       body: body,
+    );
+  }
+}
+
+// ---------- فهرسة سريعة (تعمل في خيط منفصل) ----------
+class ScanResult {
+  final List<String> files;
+  final List<String> dirs;
+  final List<int> sizes;
+  final List<int> mods;
+  ScanResult(this.files, this.dirs, this.sizes, this.mods);
+}
+
+ScanResult scanIndexSync(String root) {
+  final files = <String>[];
+  final dirs = <String>[];
+  final sizes = <int>[];
+  final mods = <int>[];
+  void walk(Directory d) {
+    try {
+      for (final e in d.listSync(followLinks: false)) {
+        final name = baseName(e.path);
+        if (e is Directory) {
+          if (!name.startsWith('.') && name != 'Android') {
+            dirs.add(e.path);
+            walk(e);
+          }
+        } else if (e is File) {
+          try {
+            final st = e.statSync();
+            files.add(e.path);
+            sizes.add(st.size);
+            mods.add(st.modified.millisecondsSinceEpoch);
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  }
+
+  walk(Directory(root));
+  return ScanResult(files, dirs, sizes, mods);
+}
+
+// ---------- التطبيقات المثبتة ----------
+class AppInfo {
+  final String label;
+  final String pkg;
+  final String apk;
+  final int size;
+  final bool sys;
+  AppInfo(this.label, this.pkg, this.apk, this.size, this.sys);
+}
+
+class AppsPage extends StatefulWidget {
+  const AppsPage({super.key});
+  @override
+  State<AppsPage> createState() => _AppsPageState();
+}
+
+class _AppsPageState extends State<AppsPage> {
+  List<AppInfo>? apps;
+  bool showSystem = false;
+  String q = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await _nativeCh.invokeMethod<List<dynamic>>('installedApps');
+      final l = (r ?? []).map((e) {
+        final m = e as Map;
+        return AppInfo('${m['label']}', '${m['pkg']}', '${m['apk']}',
+            (m['size'] as num?)?.toInt() ?? 0, m['sys'] == true);
+      }).toList()
+        ..sort((a, b) => b.size.compareTo(a.size));
+      if (mounted) setState(() => apps = l);
+    } catch (_) {
+      if (mounted) setState(() => apps = []);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final list = apps
+        ?.where((a) =>
+            (showSystem || !a.sys) &&
+            (q.isEmpty || a.label.toLowerCase().contains(q) || a.pkg.toLowerCase().contains(q)))
+        .toList();
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+            '${tr(context, 'التطبيقات المثبتة', 'Installed apps')}${list == null ? '' : ' · ${list.length}'}'),
+        backgroundColor: Colors.transparent,
+        actions: [
+          IconButton(
+              tooltip: tr(context, 'تطبيقات النظام', 'System apps'),
+              icon: Icon(showSystem ? Icons.visibility : Icons.visibility_off_outlined),
+              onPressed: () => setState(() => showSystem = !showSystem)),
+        ],
+      ),
+      body: list == null
+          ? const Center(child: CircularProgressIndicator())
+          : Column(children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: TextField(
+                  onChanged: (v) => setState(() => q = v.trim().toLowerCase()),
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search),
+                    hintText: tr(context, 'ابحث عن تطبيق...', 'Search apps...'),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
+                    isDense: true,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: ListView.builder(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  itemCount: list.length,
+                  itemBuilder: (_, i) {
+                    final a = list[i];
+                    return Card(
+                      elevation: 0,
+                      margin: const EdgeInsets.symmetric(vertical: 4),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      child: Directionality(
+                        textDirection: TextDirection.ltr,
+                        child: ListTile(
+                          leading: SizedBox(
+                            width: 44,
+                            height: 44,
+                            child: NativeThumb(
+                                key: ValueKey('app${a.pkg}'),
+                                kind: 'appIcon',
+                                path: a.pkg,
+                                size: 44,
+                                fit: BoxFit.contain,
+                                fallback: const Icon(Icons.android, size: 36)),
+                          ),
+                          title: Text(a.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: Text(a.pkg,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
+                          trailing: Text(fmtSize(context, a.size),
+                              style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13)),
+                          onTap: () => Navigator.push(context,
+                              MaterialPageRoute(builder: (_) => AppDetailsPage(app: a))),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ]),
+    );
+  }
+}
+
+class AppDetailsPage extends StatelessWidget {
+  final AppInfo app;
+  const AppDetailsPage({super.key, required this.app});
+
+  Future<void> _backup(BuildContext context) async {
+    final dir = Directory('$rootPath/Download/AL_apps');
+    var ok = false;
+    try {
+      await dir.create(recursive: true);
+      final safe = app.label.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+      await File(app.apk).copy(uniqueDest(dir.path, '${safe}_${app.pkg}.apk'));
+      ok = true;
+    } catch (_) {}
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(ok
+            ? '${tr(context, 'تم الحفظ في', 'Saved to')} ${dir.path}'
+            : tr(context, 'تعذر حفظ نسخة APK', 'Could not back up the APK'))));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(title: Text(app.label), backgroundColor: Colors.transparent),
+      body: ListView(padding: const EdgeInsets.all(24), children: [
+        Center(
+          child: SizedBox(
+            width: 96,
+            height: 96,
+            child: NativeThumb(
+                kind: 'appIcon',
+                path: app.pkg,
+                size: 96,
+                fit: BoxFit.contain,
+                fallback: const Icon(Icons.android, size: 80)),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Text(app.label,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+        Text(app.pkg, textAlign: TextAlign.center, style: TextStyle(color: cs.onSurfaceVariant)),
+        Text(fmtSize(context, app.size),
+            textAlign: TextAlign.center, style: TextStyle(color: cs.onSurfaceVariant)),
+        const SizedBox(height: 24),
+        FilledButton.icon(
+          onPressed: () => _nativeCh.invokeMethod('launchApp', {'path': app.pkg}),
+          icon: const Icon(Icons.open_in_new),
+          label: Text(tr(context, 'فتح التطبيق', 'Open app')),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: () => _nativeCh.invokeMethod('appSettings', {'path': app.pkg}),
+          icon: const Icon(Icons.info_outline),
+          label: Text(tr(context, 'معلومات التطبيق', 'App info')),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: () => _backup(context),
+          icon: const Icon(Icons.save_alt),
+          label: Text(tr(context, 'حفظ نسخة APK', 'Back up APK')),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: () => _nativeCh.invokeMethod('uninstallApp', {'path': app.pkg}),
+          icon: const Icon(Icons.delete_outline),
+          label: Text(tr(context, 'إلغاء التثبيت', 'Uninstall')),
+        ),
+      ]),
+    );
+  }
+}
+
+// ---------- عارض مستندات Office (نص فقط) ----------
+final _rtlChars = RegExp(r'[\u0590-\u08FF]');
+
+Future<String?> zipText(String path, String name) async {
+  try {
+    final b = await _nativeCh.invokeMethod<Uint8List>('zipEntry', {'path': path, 'name': name});
+    return b == null ? null : utf8.decode(b, allowMalformed: true);
+  } catch (_) {
+    return null;
+  }
+}
+
+String xmlText(String s) => s
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&apos;', "'")
+    .replaceAll('&amp;', '&');
+
+class OfficeViewerPage extends StatefulWidget {
+  final File file;
+  const OfficeViewerPage({super.key, required this.file});
+  @override
+  State<OfficeViewerPage> createState() => _OfficeViewerPageState();
+}
+
+class _OfficeViewerPageState extends State<OfficeViewerPage> {
+  List<String>? lines;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  int _num(String n) => int.tryParse(RegExp(r'(\d+)\.xml$').firstMatch(n)?.group(1) ?? '') ?? 0;
+
+  Future<List<String>> _entries() async {
+    final r = await _nativeCh.invokeMethod<List<dynamic>>('zipList', {'path': widget.file.path});
+    return (r ?? []).map((e) => '${(e as Map)['name']}').toList();
+  }
+
+  Future<List<String>> _docx() async {
+    final x = await zipText(widget.file.path, 'word/document.xml');
+    if (x == null) return [];
+    final t = x
+        .replaceAll(RegExp(r'<w:tab\s*/>'), '\t')
+        .replaceAll(RegExp(r'<w:br\s*/>'), '\n')
+        .replaceAll('</w:p>', '\n')
+        .replaceAll(RegExp(r'<[^>]+>'), '');
+    return xmlText(t).split('\n');
+  }
+
+  Future<List<String>> _pptx() async {
+    final names = (await _entries())
+        .where((n) => RegExp(r'^ppt/slides/slide\d+\.xml$').hasMatch(n))
+        .toList()
+      ..sort((a, b) => _num(a).compareTo(_num(b)));
+    final out = <String>[];
+    var i = 0;
+    for (final n in names) {
+      final x = await zipText(widget.file.path, n);
+      if (x == null) continue;
+      out.add('— ${tr(context, 'شريحة', 'Slide')} ${++i} —');
+      for (final p in RegExp(r'<a:p[ >](.*?)</a:p>', dotAll: true).allMatches(x)) {
+        final t = RegExp(r'<a:t[^>]*>(.*?)</a:t>', dotAll: true)
+            .allMatches(p.group(1)!)
+            .map((m) => m.group(1)!)
+            .join();
+        if (t.trim().isNotEmpty) out.add(xmlText(t));
+      }
+      out.add('');
+    }
+    return out;
+  }
+
+  Future<List<String>> _xlsx() async {
+    final shared = <String>[];
+    final ss = await zipText(widget.file.path, 'xl/sharedStrings.xml');
+    if (ss != null) {
+      for (final m in RegExp(r'<si>(.*?)</si>', dotAll: true).allMatches(ss)) {
+        final t = RegExp(r'<t[^>]*>(.*?)</t>', dotAll: true)
+            .allMatches(m.group(1)!)
+            .map((x) => x.group(1)!)
+            .join();
+        shared.add(xmlText(t));
+      }
+    }
+    final sheets = (await _entries())
+        .where((n) => RegExp(r'^xl/worksheets/sheet\d+\.xml$').hasMatch(n))
+        .toList()
+      ..sort((a, b) => _num(a).compareTo(_num(b)));
+    final out = <String>[];
+    for (var si = 0; si < sheets.length && si < 5; si++) {
+      final xml = await zipText(widget.file.path, sheets[si]);
+      if (xml == null) continue;
+      out.add('— ${tr(context, 'ورقة', 'Sheet')} ${si + 1} —');
+      var rows = 0;
+      for (final r in RegExp(r'<row[^>]*>(.*?)</row>', dotAll: true).allMatches(xml)) {
+        if (++rows > 2000) break;
+        final cells = <int, String>{};
+        for (final c in RegExp(r'<c\s([^>]*?)(?:/>|>(.*?)</c>)', dotAll: true).allMatches(r.group(1)!)) {
+          final attrs = c.group(1)!;
+          final body = c.group(2) ?? '';
+          final ref = RegExp(r'r="([A-Z]+)\d+"').firstMatch(attrs)?.group(1) ?? 'A';
+          var col = 0;
+          for (final ch in ref.codeUnits) {
+            col = col * 26 + (ch - 64);
+          }
+          var val = '';
+          if (attrs.contains('t="inlineStr"')) {
+            val = xmlText(RegExp(r'<t[^>]*>(.*?)</t>', dotAll: true)
+                .allMatches(body)
+                .map((x) => x.group(1)!)
+                .join());
+          } else {
+            final v = RegExp(r'<v>(.*?)</v>', dotAll: true).firstMatch(body)?.group(1) ?? '';
+            val = attrs.contains('t="s"')
+                ? (shared.elementAtOrNull(int.tryParse(v) ?? -1) ?? '')
+                : xmlText(v);
+          }
+          cells[col] = val;
+        }
+        if (cells.isEmpty) continue;
+        final maxCol = cells.keys.reduce((a, b) => a > b ? a : b);
+        out.add([for (var i = 1; i <= maxCol; i++) cells[i] ?? ''].join(' | '));
+      }
+      out.add('');
+    }
+    return out;
+  }
+
+  Future<void> _load() async {
+    List<String> l = [];
+    try {
+      final e = extOf(widget.file.path);
+      l = e == 'docx' ? await _docx() : (e == 'pptx' ? await _pptx() : await _xlsx());
+    } catch (_) {}
+    if (mounted) setState(() => lines = l);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final l = lines;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(baseName(widget.file.path), overflow: TextOverflow.ellipsis),
+        backgroundColor: Colors.transparent,
+      ),
+      body: l == null
+          ? const Center(child: CircularProgressIndicator())
+          : l.isEmpty
+              ? Center(
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Text(tr(context, 'تعذر قراءة المستند', 'Could not read the document')),
+                  const SizedBox(height: 12),
+                  OutlinedButton(
+                      onPressed: () => OpenFilex.open(widget.file.path),
+                      child: Text(tr(context, 'فتح بتطبيق آخر', 'Open with another app'))),
+                ]))
+              : Column(children: [
+                  Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Text(tr(context, 'عرض النص فقط، بدون التنسيق والصور', 'Text only, without formatting and images'),
+                        style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12)),
+                  ),
+                  Expanded(
+                    child: SelectionArea(
+                      child: ListView.builder(
+                        padding: const EdgeInsets.all(16),
+                        itemCount: l.length,
+                        itemBuilder: (_, i) => Text(
+                          l[i].isEmpty ? ' ' : l[i],
+                          textDirection: _rtlChars.hasMatch(l[i]) ? TextDirection.rtl : TextDirection.ltr,
+                          style: const TextStyle(fontSize: 16, height: 1.5),
+                        ),
+                      ),
+                    ),
+                  ),
+                ]),
+    );
+  }
+}
+
+// ---------- المجلد الآمن (رمز PIN) ----------
+final safeDir = Directory('$rootPath/.AL_safe');
+
+String hashPin(String pin, String salt) {
+  var h = 1469598103934665603;
+  for (var r = 0; r < 2000; r++) {
+    for (final b in utf8.encode('$salt$pin$r')) {
+      h = (h ^ b) * 1099511628211;
+    }
+  }
+  return h.toRadixString(16);
+}
+
+Future<void> ensureSafeDir() async {
+  try {
+    await safeDir.create(recursive: true);
+    await File('${safeDir.path}/.nomedia').create();
+  } catch (_) {}
+}
+
+class SafeGatePage extends StatefulWidget {
+  const SafeGatePage({super.key});
+  @override
+  State<SafeGatePage> createState() => _SafeGatePageState();
+}
+
+class _SafeGatePageState extends State<SafeGatePage> {
+  final pin1 = TextEditingController();
+  final pin2 = TextEditingController();
+  String? record;
+  bool loading = true;
+  String? error;
+
+  Future<File> _f() async => File('${(await getApplicationSupportDirectory()).path}/safe.txt');
+
+  @override
+  void initState() {
+    super.initState();
+    _f().then((f) async {
+      if (await f.exists()) {
+        final t = (await f.readAsString()).trim();
+        if (t.contains(':')) record = t;
+      }
+      if (mounted) setState(() => loading = false);
+    });
+  }
+
+  @override
+  void dispose() {
+    pin1.dispose();
+    pin2.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final p = pin1.text.trim();
+    final rec = record;
+    if (rec == null) {
+      if (p.length < 4) {
+        setState(() => error = tr(context, 'الرمز 4 أرقام على الأقل', 'PIN must be at least 4 digits'));
+        return;
+      }
+      if (p != pin2.text.trim()) {
+        setState(() => error = tr(context, 'الرمزان غير متطابقين', 'PINs do not match'));
+        return;
+      }
+      final salt = DateTime.now().microsecondsSinceEpoch.toString();
+      await (await _f()).writeAsString('$salt:${hashPin(p, salt)}');
+    } else {
+      final parts = rec.split(':');
+      if (hashPin(p, parts[0]) != parts[1]) {
+        setState(() => error = tr(context, 'الرمز غير صحيح', 'Wrong PIN'));
+        return;
+      }
+    }
+    await ensureSafeDir();
+    if (!mounted) return;
+    Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+            builder: (_) => BrowsePage(dir: safeDir, title: tr(context, 'المجلد الآمن', 'Safe folder'))));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+          title: Text(tr(context, 'المجلد الآمن', 'Safe folder')), backgroundColor: Colors.transparent),
+      body: loading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(padding: const EdgeInsets.all(24), children: [
+              const Icon(Icons.lock_outline, size: 64),
+              const SizedBox(height: 16),
+              Text(
+                  record == null
+                      ? tr(context, 'أنشئ رمزا سريا لحماية ملفاتك', 'Create a PIN to protect your files')
+                      : tr(context, 'أدخل الرمز السري', 'Enter your PIN'),
+                  textAlign: TextAlign.center),
+              const SizedBox(height: 16),
+              TextField(
+                controller: pin1,
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                maxLength: 8,
+                decoration: InputDecoration(
+                    border: const OutlineInputBorder(), labelText: tr(context, 'الرمز', 'PIN')),
+              ),
+              if (record == null)
+                TextField(
+                  controller: pin2,
+                  obscureText: true,
+                  keyboardType: TextInputType.number,
+                  maxLength: 8,
+                  decoration: InputDecoration(
+                      border: const OutlineInputBorder(),
+                      labelText: tr(context, 'تأكيد الرمز', 'Confirm PIN')),
+                ),
+              if (error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(error!, style: TextStyle(color: cs.error)),
+                ),
+              const SizedBox(height: 16),
+              FilledButton(onPressed: _submit, child: Text(tr(context, 'متابعة', 'Continue'))),
+              const SizedBox(height: 16),
+              Text(
+                  tr(context, 'تنبيه: الحماية بالرمز فقط وليست تشفيرا، ولا يمكن استعادة الرمز إذا نسيته.',
+                      'Note: this is PIN protection only, not encryption, and a forgotten PIN cannot be recovered.'),
+                  style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
+                  textAlign: TextAlign.center),
+            ]),
     );
   }
 }
